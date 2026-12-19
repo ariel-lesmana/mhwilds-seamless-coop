@@ -2,7 +2,8 @@
 
 > Research note for **Seamless Co-op (Monster Hunter Wilds)**. Gathered 2026-10-20.
 > Sources: PCGamingWiki (wikitext via API), Steam store page, Game8 patch notes, and read-only
-> inspection of the local Steam install on the developer PC.
+> inspection of the first author's Steam install. Sections 2 and 3 were rewritten for this fork: the first author's
+> PC, its other mods and its toolchain are not part of it (see the original repo's history).
 
 ## 1. Game identity & technical facts
 
@@ -34,75 +35,37 @@
 - A **Prologue Demo** exists (Steam) — online features are not available in it (irrelevant for us,
   but note that demo saves can transfer to the full game).
 
-## 2. File locations (Steam, this PC)
+## 2. File locations (Steam)
 
 | What | Path |
 |---|---|
-| Game folder | `C:\Program Files (x86)\Steam\steamapps\common\MonsterHunterWilds` (default Steam library on C:) |
+| Game folder | `<Steam library>\steamapps\common\MonsterHunterWilds` (the library is listed in `<Steam>\steamapps\libraryfolders.vdf`) |
+| Steam manifest | `<Steam library>\steamapps\appmanifest_2246340.acf` (`buildid` = the Steam build) |
 | Config | `<game>\config.ini` |
-| Saves | `<Steam>\userdata\<steam-user-id>\2246340\remote\win64_save` — **Steam Cloud enabled** |
-| Game data | `re_chunk_000.pak` + `.patch_001…015.pak`, `re_chunk_000.pak.sub_000.pak` + patches, `dlc\` |
-| REFramework | `<game>\dinput8.dll` (loader), `<game>\reframework\{autorun,data,fonts,plugins}` |
-| REFramework logs/config | `<game>\re2_framework_log.txt`, `<game>\re2_fw_config.txt` |
-| Steam manifest | `C:\Program Files (x86)\Steam\steamapps\appmanifest_2246340.acf` |
+| Saves | `<Steam>\userdata\<steam-user-id>\2246340\remote\win64_save`, **Steam Cloud enabled** |
+| Game data | `re_chunk_000.pak` + `.patch_001...pak`, `re_chunk_000.pak.sub_000.pak` + patches, `dlc\` |
 
-## 3. Mods / tools already installed on this PC (observed, read-only)
+## 3. What REFramework puts next to the game
 
-- **REFramework nightly** — tag `v1.5.9.1` + 438 commits, commit `28e7be74df76d04b00622c27766a8a2dbfd2e217`,
-  built 2026-03-14, branch master, game name `mhwilds`. At startup it **copies the game's DLLs into a
-  `_storage_` folder** and loads them from there (observed in log; purpose presumably related to Wilds'
-  integrity checks/loader — to confirm), and hooks `VirtualProtect` / `NtProtectVirtualMemory`
-  (integrity-check bypass).
-  - `reframework\autorun` is **empty**; `reframework\plugins` holds only `DirectStorageOption.log`.
-  - Loose-file loading artefacts present: `reframework_accessed_files.txt`, `reframework_loose_files.txt`,
-    `reframework_faulty_files.txt`.
-  - `Enums_Internal.hpp` in the game root — an enum dump produced by REFramework (useful for RE).
-- **Fluffy Mod Manager** (`ModdedByFluffyModManager.txt`, `CrashReport_FMMBACKUP.exe`).
-- **ReShade** (`dxgi.dll`, `ReShade.ini`, `reshade-shaders\`) + **RenoDX** HDR addon (`renodx-mhwilds.addon64`).
-- `mhws-tex-decompressor.exe` (texture tool shipped with some texture mods).
+Read from REFramework's source (`src/REFramework.cpp`, `src/mods/LooseFileLoader.cpp`,
+`src/mods/FaultyFileDetector.cpp`, `src/ExceptionHandler.cpp`). `tools/remove-mod.ps1` takes all of them out.
 
-**Implication:** the user already runs REFramework successfully on the current build, so REFramework is
-a proven injection/scripting host on this machine. Any new mod must coexist with ReShade (dxgi proxy),
-RenoDX and Fluffy-managed PAK/loose-file mods.
-
-## 4. Developer machine
-
-| Tool | Status |
+| Name | When |
 |---|---|
-| OS | Windows 11 (build 26200) |
-| git | 2.43.0 ✅ |
-| Node.js / npm | 24.20.0 ✅ |
-| .NET SDK | present ✅ |
-| winget | present ✅ |
-| Visual Studio / MSVC Build Tools | ❌ not installed |
-| CMake / Ninja | ❌ |
-| Python 3 | ❌ (only the Microsoft Store alias) |
-| Java / JDK (for Ghidra) | ❌ |
-| Lua / lua-language-server | ❌ |
-| GitHub CLI (`gh`) | ❌ |
+| `dinput8.dll` | The loader, put there by the install. |
+| `reframework\{autorun,data,fonts,plugins}` | Scripts, plugins and their data. |
+| `_storage_\` | At every start REFramework copies every DLL in the game folder here (Wilds and newer RE Engine games). |
+| `re2_framework_log.txt`, `re2_framework_log.prev.txt` | Its log; the previous start's log is kept as `.prev`. |
+| `re2_fw_config.txt` | Its settings. |
+| `ref_ui.ini`, `ref_dropdown_status.ini` | Its menu's window and open/closed sections, written when the menu is used. |
+| `reframework_accessed_files.txt`, `reframework_loose_files.txt` | Loose-file loader lists. |
+| `reframework_faulty_files.txt` | Faulty-file detector log. |
+| `reframework_crash.dmp` | Only after a crash. |
 
-## 5. Workspace-policy implications (from `C:\src\AGENTS.md`)
+If the game folder is not writable, REFramework writes these to `%APPDATA%\REFramework\MonsterHunterWilds` instead.
+It also hooks `VirtualProtect` / `NtProtectVirtualMemory` (its integrity-check bypass, see section 1).
 
-- Code lives under `C:\src`; everything outside it is treated as personal by default.
-- The **game folder is outside `C:\src`** → deploying mod builds into `<game>\reframework\…` needs an
-  explicit, scoped permission from the user (or a user-created directory junction pointing from the game's
-  `reframework\autorun\<mod>` to the repo), and **save files must never be touched by the agent**.
-- Nexus Mods blocks automated fetches (HTTP 403, Cloudflare). The Wayback Machine works for mod
-  description pages. The user allowed Playwright with their Nexus account if necessary; policy requires a
-  fresh browser profile and the user signing in themselves (no browser-saved credentials/cookies).
+## 4. Observed in game by the first author (2026-10-21, REFramework nightly-01433)
 
----
-
-## Changes made on 2026-10-21 (user-approved, inside `<game>\reframework\` + REFramework loader only)
-- REFramework updated to **nightly-01433** (`d4611aef1d63effd3a736bdf9404ea702428017d`, monolithic `dinput8.dll`).
-  Previous loader backed up to `reframework\backups\dinput8.dll.v1.5.9.1+438-28e7be7.bak`.
-- REFramework **C# API** (`csharp-api.zip`) extracted into `reframework\plugins\`.
-- **re-engine-mcp** dev plugin source copied to `reframework\plugins\source\` (serves `http://localhost:8899` only).
-- Revert manifest: `reframework\backups\CHANGES-seamless-coop-dev.txt`.
-- Dev machine now has: VS 2022 Build Tools (MSVC 14.44), CMake 4.4.4, Ninja 1.13.2, Python 3.13.15, .NET SDK 10.0.402,
-  lua-language-server 3.19.1, clangd 23.1.0, OpenJDK 21.0.12, Ghidra 12.1.4 (+GhidraMCP 2.0) in `C:\src\_tools`.
-- **First launch verified (2026-10-21 00:13).** One-time C# reference-assembly generation took ~2.5 min (black screen):
-  `_System.Private.CoreLib` (324 types), `viacore` (6,919), `application` (94,473) → `reframework\plugins\managed\generated\`.
-  re-engine-mcp compiled and listened on `localhost:8899`; live TDB: 322,054 types, 1,970,957 methods, 711,740 fields.
-  Live singletons confirmed: `app.MissionManager`, `app.NetworkManager`, `app.CutSceneGalleryManager`, `app.DialogueManager`.
-  The generated `REFramework.NET.application.dll` is itself a typed SDK of the game (usable offline for type discovery).
+- The game started with REFramework; live type database: 322,054 types, 1,970,957 methods, 711,740 fields.
+- Live singletons: `app.MissionManager`, `app.NetworkManager`, `app.CutSceneGalleryManager`, `app.DialogueManager`.

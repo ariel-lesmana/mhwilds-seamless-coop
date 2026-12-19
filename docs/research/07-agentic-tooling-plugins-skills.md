@@ -145,17 +145,8 @@ Ordered by expected value for *this* project. All commands are drawn verbatim fr
 
 ---
 
-## What was actually installed (2026-10-21, with the user's approval)
-| Item | Scope | Command / location | Why |
-|---|---|---|---|
-| Context7 MCP | user | `copilot mcp add --transport http context7 https://mcp.context7.com/mcp` | Highly regarded; library docs (ImGui, sol2, CMake, Lua, Steamworks flat API). |
-| Microsoft Learn MCP | user | `copilot mcp add --transport http microsoft-learn https://learn.microsoft.com/api/mcp` | Official; Win32/MSVC/CMake/**PlayFab Party** docs. |
-| `modern-cpp@trailofbits` | user plugin | `copilot plugin marketplace add trailofbits/skills` → `copilot plugin install modern-cpp@trailofbits` | C++20/23 guidance; skills only (no hooks/MCP). |
-| **praydog/re-engine-mcp** | **project** `.mcp.json` → `reframework` | cloned to `C:\src\re-engine-mcp`, server built with .NET 10 SDK, game plugin copied to `<game>\reframework\plugins\source\` | REFramework author's MCP server: the agent can inspect and call into the **live** game. Not found by the plugin survey; surfaced by the ecosystem research (note 05). |
-| **GhidraMCP 2.0** + Ghidra 12.1.4 | **project** `.mcp.json` → `ghidra` | `tools/setup/install-ghidra.ps1`; bridge venv `C:\src\_tools\ghidra-mcp-venv` | Native RE when needed (user opted in). |
-| clangd 23 + lua-language-server 3.19 | **project** `.github/lsp.json` | winget (machine scope) | Code intelligence for C++ and Lua. |
+## What was installed
 
-Not installed: **Superpowers** (popular, but overlaps Copilot CLI's built-in plan mode, `/research`, `/review`,
-rubber-duck and fleet; mixed views on its value with current frontier models; user did not select it), Trail of Bits
-`c-review`/`dwarf-expert` (DWARF is irrelevant for MSVC/PE), `build-perf-cpp` (not needed yet), DeepWiki (redundant).
-Playwright was set up as a small repo-local script (`tools/web-research`) instead of an MCP server.
+The first author's install (user-level Copilot MCP servers and plugins, a project `.mcp.json` for re-engine-mcp and
+GhidraMCP, `.github/lsp.json`, `tools/setup/`) is not part of this fork; it is in the original repo's history. Only
+`tools/web-research` (a small Playwright page reader) stays.

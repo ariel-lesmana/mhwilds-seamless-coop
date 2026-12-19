@@ -13,7 +13,7 @@
 | 04 | [Community sentiment (Reddit)](04-community-sentiment-reddit.md) | r/MonsterHunter & r/Eldenring threads with quotes |
 | 05 | [Wilds modding ecosystem](05-wilds-modding-ecosystem.md) | REFramework, protection & ban risk, networking stack, mods with source + the game types they use, tools, communities |
 | 06 | [RE & native toolchain](06-reverse-engineering-and-native-toolchain.md) | RE MCP servers, RE Engine RE workflow, debugger feasibility, native mod stack options, build tooling |
-| 07 | [Agentic tooling](07-agentic-tooling-plugins-skills.md) | Copilot CLI plugins/skills/MCP/LSP and what was installed |
+| 07 | [Agentic tooling](07-agentic-tooling-plugins-skills.md) | Copilot CLI plugins/skills/MCP/LSP (research; the first author's install is not in this fork) |
 | 08 | [Game install & local environment](08-game-installation-and-local-environment.md) | Paths, versions, DRM, middleware, local mods, dev machine |
 | 09 | [Game internals from the enum dump](09-game-internals-enum-dump.md) | Real `app.*` type names for sessions, Link Party, missions, story FSM, cutscenes |
 

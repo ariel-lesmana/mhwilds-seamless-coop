@@ -101,13 +101,16 @@ mhwilds-seamless-coop/
 │  └─ plugin/                 Catch2 tests (framing, validation, rate limits)
 ├─ re/                        probe scripts, traces, notes from the RE spike (no game data committed)
 ├─ tools/
-│  ├─ setup/                  install-toolchain.ps1, install-ghidra.ps1
+│  ├─ install-mod.ps1         player install: save copy, pinned REFramework, the mod
+│  ├─ remove-mod.ps1          player uninstall, compares the game folder with the install's list
+│  ├─ test-install-scripts.ps1  CI test of both on a fake game folder
 │  ├─ deploy.ps1              copy Lua + DLL into <game>\reframework (dev)
 │  ├─ package.ps1             build the release zip
+│  ├─ dev/                    log and trace helpers
+│  ├─ tester-kit/             the first author's remote tester kit
 │  └─ web-research/           Playwright page reader used for research
 ├─ types/                     generated LuaLS type stubs from il2cpp_dump.json (gitignored, regenerated locally)
-├─ .mcp.json                  project MCP servers (re-engine-mcp, GhidraMCP)
-├─ .github/lsp.json           clangd + lua-language-server
+├─ .github/workflows/ci.yml   build, tests, package, install test, release (docs/dev-environment.md)
 └─ .luarc.json                LuaLS config with REFramework globals
 ```
 
@@ -326,10 +329,10 @@ Before run 1, the mechanism of the story gate was unconfirmed. Two working hypot
 
 ## 10. Phase 1 — reverse-engineering spike (read-only)
 
-**Tools:** re-engine-mcp (live type/object explorer and method calls from Copilot CLI), REFramework Object Explorer
+**Tools:** re-engine-mcp (live type/object explorer and method calls, dev PC only), REFramework Object Explorer
 and **Dump SDK** (`il2cpp_dump.json`), the enum dump (`Enums_Internal.hpp`), Lua **probe scripts** (`re/probes/*.lua`,
-which log calls/args/returns of selected methods to a trace file), BetterSoS/WetU code as references, and Ghidra +
-GhidraMCP (+ `ree-pdb` symbols from the dump) only for native functions.
+which log calls/args/returns of selected methods to a trace file), BetterSoS/WetU code as references, and Ghidra
+(+ `ree-pdb` symbols from the dump) only for native functions.
 
 | ID | Question | Method | Done when |
 |---|---|---|---|
@@ -362,10 +365,9 @@ events (lockstep), and the mod automates the vanilla regroup at the gate. That i
 - **Unattended in-game check:** set `"dev_selftest": true` in `reframework\data\seamless_coop\config.json`. Eight
   seconds after start, the session log gets one `selftest:` line. It covers six loopback test peers (compatible,
   mod/build/protocol mismatch, wrong identity, silent) plus a Steam self-loop through the real side channel.
-- **Live inspection:** start the game (REFramework nightly + C# API) → re-engine-mcp listens on `localhost:8899` →
-  start Copilot CLI **inside the repo** so the project `.mcp.json` loads → use the `reframework` tools (read-only first).
-  re-engine-mcp is **dev-only**: it can call any game method (including sending chat), so remove its plugin source from
-  `reframework\plugins\source\` before normal online play.
+- **Live inspection:** not set up in this fork. We read game parts from the build gate's `registry:` log lines and the
+  research probe (`re/probes/`). The first author used re-engine-mcp (REFramework nightly + C# API); it can call any
+  game method, including sending chat, so it never goes on a PC used for normal online play.
 - **Two-player testing:** PC-B is a **remote tester's laptop in another country**, and we have no remote access to it.
   Builds reach it as GitHub pre-releases plus a tester kit (install, uninstall, collect logs). Sessions are short,
   scheduled and scripted. Single-PC work comes first. See [remote-testing.md](testing/remote-testing.md).
@@ -429,19 +431,16 @@ events (lockstep), and the mod automates the vanilla regroup at the gate. That i
 | Remote tester only (other country, no remote access, time zones) | Slow two-player feedback | Single-PC work first; loopback transport; short scripted sessions; tester kit automates install, uninstall and log collection; logs from both PCs. |
 | Performance | FPS loss | Event-driven hooks, no heavy per-frame work, profiling in Phase 7. |
 
-## 16. Tooling inventory (installed 2026-10-21)
+## 16. Tooling
 
 | Tool | Where | Use |
 |---|---|---|
-| VS 2022 Build Tools (MSVC 14.44), CMake 4.4, Ninja 1.13 | system | Build `seamless_net.dll` and the test runner |
-| Python 3.13, .NET SDK 10.0.402, OpenJDK 21 | system | Scripts, re-engine-mcp server, Ghidra |
-| clangd 23, lua-language-server 3.19 | system; `.github/lsp.json` | Code intelligence for Copilot CLI |
-| REFramework nightly-01433 + C# API | game folder (backup + revert manifest in `reframework\backups\`) | Runtime + dev C# plugins |
-| praydog/re-engine-mcp | `C:\src\re-engine-mcp`; plugin in `reframework\plugins\source\`; `.mcp.json` → `reframework` | Live game inspection by the agent |
-| Ghidra 12.1.4 + GhidraMCP 2.0 | `C:\src\_tools\`; bridge venv `C:\src\_tools\ghidra-mcp-venv`; `.mcp.json` → `ghidra` | Native RE when needed (enable GhidraMCPPlugin in CodeBrowser) |
-| Context7, Microsoft Learn MCP | user-level MCP | Up-to-date library / Win32 / MSVC docs |
-| Trail of Bits `modern-cpp` skill | Copilot plugin | C++20/23 guidance |
+| MSVC x64, CMake, Ninja | GitHub Actions `windows-2025` image (Visual Studio's own) | Build `seamless_net.dll` and the test runners |
+| REFramework `API.h` + Lua sources, upstream `lua.c`, Catch2 | pinned by commit, downloaded by CMake in CI | Plugin build and tests |
+| REFramework nightly-01476 | pinned by SHA-256 in `tools/install-mod.ps1` | What players run |
 | Playwright page reader | `tools/web-research/` | Low-volume research (Nexus, Reddit) with a fresh, isolated browser profile |
+
+The first author's local toolchain, Ghidra and AI tool setup are not part of this fork (original repo's history).
 
 ## 17. Appendix — reference implementations to study (do not copy unlicensed code)
 
