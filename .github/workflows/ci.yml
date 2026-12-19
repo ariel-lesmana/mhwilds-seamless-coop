@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -13,29 +14,74 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# Everything this workflow downloads is pinned: the runner image by name, actions by commit, REFramework/Lua/Catch2
+# by commit (src/plugin/cmake/RefDeps.cmake, tests/CMakeLists.txt) and REFramework.zip by SHA-256 (tools/install-mod.ps1).
 jobs:
   build-test:
-    runs-on: windows-latest
+    runs-on: windows-2025
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Build and test (MSVC x64, Ninja)
+      - name: Build and test (MSVC x64, Visual Studio's own CMake and Ninja)
         shell: pwsh
         run: |
-          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) { choco install ninja -y --no-progress | Out-Null }
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
-          cmd /c "call `"$vcvars`" >nul && cmake --preset release && cmake --build --preset release && ctest --preset release"
+          cmd /c "call `"$vcvars`" >nul && where ninja && cmake --version && cmake --preset release && cmake --build --preset release && ctest --preset release"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Upload seamless_net.dll
-        uses: actions/upload-artifact@v7
+      - name: Package the mod zip
+        shell: pwsh
+        run: ./tools/package.ps1 -OutDir dist
+
+      - name: Test install-mod and remove-mod on a fake game folder (Windows PowerShell 5.1)
+        shell: powershell
+        run: ./tools/test-install-scripts.ps1 -ModZip (Get-Item dist/seamless-coop-*.zip).FullName
+
+      - name: Upload the build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: seamless_net-${{ github.sha }}
+          name: seamless-coop-${{ github.sha }}
           path: |
-            build/release/src/plugin/seamless_net.dll
+            dist/seamless-coop-*.zip
+            tools/install-mod.ps1
+            tools/remove-mod.ps1
             build/release/src/plugin/seamless_net.pdb
           if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build-test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: seamless-coop-${{ github.sha }}
+          path: out
+
+      - name: Make the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cat > notes.md <<'EOF'
+          Development build. **Not playable as co-op yet**: it shows the in-game panel (Insert), backs up saves at
+          every game start and links modded friends over Steam. No gameplay changes.
+
+          - Needs REFramework nightly-01476; `install-mod.ps1` downloads it from praydog/REFramework-nightly and checks
+            its SHA-256.
+          - Made for Monster Hunter Wilds Ver.1.43 (Steam build 26623353). The in-game check of that build is still to do.
+          - Install: put the zip and both scripts in one folder, quit the game, then in PowerShell
+            `powershell -ExecutionPolicy Bypass -File install-mod.ps1`. It copies your saves to a dated folder in
+            Documents and checks the copy first. Remove: `remove-mod.ps1` the same way.
+          - Private Link Party of friends who each own the game only. Read the Risk statement in the README first.
+
+          Based on [Hunterjet/mhwilds-seamless-coop](https://github.com/Hunterjet/mhwilds-seamless-coop) (MIT).
+          EOF
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --title "Seamless Co-op $TAG" \
+            --notes-file notes.md out/dist/seamless-coop-*.zip out/tools/install-mod.ps1 out/tools/remove-mod.ps1

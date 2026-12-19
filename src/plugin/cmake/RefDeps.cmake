@@ -1,15 +1,16 @@
 # Fetches the pieces of REFramework that seamless_net.dll must match exactly, pinned to the REFramework commit the mod
-# is tested with: the plugin C API header and REFramework's vendored Lua 5.4.3 sources. The plugin operates on
-# REFramework's lua_State with its own copy of Lua, so the sources must be identical (implementation plan §7).
+# is tested with (nightly-01476, the one tools/install-mod.ps1 installs): the plugin C API header and REFramework's
+# vendored Lua 5.4.3 sources. The plugin operates on REFramework's lua_State with its own copy of Lua, so the sources
+# must be identical (implementation plan §7).
 # Files are downloaded once into REF_DEPS_DIR (default: <build>/_deps/reframework-<commit>).
 
-set(REF_COMMIT "d4611aef1d63effd3a736bdf9404ea702428017d" CACHE STRING "REFramework commit the plugin is built against")
+set(REF_COMMIT "726412df44fc5a24b30f6cc7b05512db272babef" CACHE STRING "REFramework commit the plugin is built against")
 set(REF_DEPS_DIR "${CMAKE_BINARY_DIR}/_deps/reframework-${REF_COMMIT}" CACHE PATH "Download folder for REFramework files")
 set(_ref_raw "https://raw.githubusercontent.com/praydog/REFramework/${REF_COMMIT}")
 
 # lua.c (standalone interpreter, used only by the offline test runner) is not vendored by REFramework: it comes from
-# upstream Lua 5.4.3 and only uses the public API.
-set(LUA_UPSTREAM_TAG "v5.4.3")
+# upstream Lua 5.4.3 (tag v5.4.3, pinned by its commit) and only uses the public API.
+set(LUA_UPSTREAM_TAG "eadd8c7178c79c814ecca9652973a9b9dd4cc71b")
 set(_lua_upstream_raw "https://raw.githubusercontent.com/lua/lua/${LUA_UPSTREAM_TAG}")
 
 set(REF_LUA_SOURCES

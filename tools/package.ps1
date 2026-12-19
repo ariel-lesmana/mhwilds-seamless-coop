@@ -5,15 +5,16 @@
     reframework\autorun\seamless_coop\**
     reframework\plugins\seamless_net.dll
     README.txt, LICENSE.txt
-  (extract into the game folder, or install the zip with Fluffy Mod Manager).
+  (tools/install-mod.ps1 installs it with REFramework; extracting it into the game folder by hand also works).
 .PARAMETER BuildDir  CMake build folder with seamless_net.dll (default build\release).
-.PARAMETER OutDir    Output folder (default C:\src\.cache\dist).
+.PARAMETER OutDir    Output folder (default dist in the repo).
 .PARAMETER StageOnly Only create the staging folder (returned path) without zipping. Used by the tester kit builder.
 #>
-param([string]$BuildDir, [string]$OutDir = 'C:\src\.cache\dist', [switch]$StageOnly)
+param([string]$BuildDir, [string]$OutDir, [switch]$StageOnly)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 if (-not $BuildDir) { $BuildDir = Join-Path $repo 'build\release' }
+if (-not $OutDir) { $OutDir = Join-Path $repo 'dist' }
 
 $versionLua = Get-Content (Join-Path $repo 'src\lua\seamless_coop\core\version.lua') -Raw
 if ($versionLua -notmatch 'M\.mod = "([^"]+)"') { throw 'Cannot read the mod version from version.lua' }
@@ -38,13 +39,13 @@ Copy-Item (Join-Path $repo 'LICENSE') (Join-Path $stage 'LICENSE.txt')
 $commit = (& git -C $repo rev-parse --short HEAD 2>$null)
 @(
     "Seamless Co-op for Monster Hunter Wilds $version (development build, commit $commit)"
-    'https://github.com/Hunterjet/mhwilds-seamless-coop'
+    'https://github.com/ariel-lesmana/mhwilds-seamless-coop (based on github.com/Hunterjet/mhwilds-seamless-coop, MIT)'
     ''
-    'Requires REFramework (nightly-01433 tested) and Monster Hunter Wilds Steam build 24705561.'
-    'Install: extract into the game folder (the folder with MonsterHunterWilds.exe), or install this zip with'
-    'Fluffy Mod Manager. In game: Insert > Script Generated UI > Seamless Co-op.'
-    'Uninstall: delete reframework\autorun\seamless_coop.lua, reframework\autorun\seamless_coop\ and'
-    'reframework\plugins\seamless_net.dll. Settings, logs and save backups are in reframework\data\seamless_coop\.'
+    'Requires REFramework nightly-01476. Made for Monster Hunter Wilds Ver.1.43 (Steam build 26623353).'
+    'Install: install-mod.ps1 from the same Release (copies your saves first), or extract into the game folder (the'
+    'folder with MonsterHunterWilds.exe). In game: Insert > Script Generated UI > Seamless Co-op.'
+    'Uninstall: remove-mod.ps1 from the same Release. Settings, logs and save backups are in'
+    'reframework\data\seamless_coop\.'
     ''
     'This build has no gameplay features yet: it shows party/mod status, makes save backups and tests the side channel.'
 ) | Set-Content (Join-Path $stage 'README.txt') -Encoding ASCII

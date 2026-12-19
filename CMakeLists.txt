@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(seamless_coop VERSION 0.1.0 LANGUAGES C CXX)
+project(seamless_coop VERSION 0.1.1 LANGUAGES C CXX)
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "Monster Hunter Wilds is 64-bit: configure with a 64-bit toolchain (vcvars64).")

@@ -9,6 +9,7 @@ Enums_Internal.hpp
 
 # Build output
 build/
+dist/
 out/
 *.dll
 *.pdb

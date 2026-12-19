@@ -14,8 +14,7 @@ add_test(NAME lua_unit
 include(FetchContent)
 FetchContent_Declare(Catch2
     GIT_REPOSITORY https://github.com/catchorg/Catch2.git
-    GIT_TAG v3.8.1
-    GIT_SHALLOW TRUE)
+    GIT_TAG 2b60af89e23d28eefc081bc930831ee9d45ea58b) # v3.8.1, pinned by commit
 FetchContent_MakeAvailable(Catch2)
 
 add_executable(plugin_tests

@@ -1,9 +1,13 @@
-# Seamless Co-op — Monster Hunter Wilds
+# Seamless Co-op: Monster Hunter Wilds
 
-[![CI](https://github.com/Hunterjet/mhwilds-seamless-coop/actions/workflows/ci.yml/badge.svg)](https://github.com/Hunterjet/mhwilds-seamless-coop/actions/workflows/ci.yml)
+[![CI](https://github.com/ariel-lesmana/mhwilds-seamless-coop/actions/workflows/ci.yml/badge.svg)](https://github.com/ariel-lesmana/mhwilds-seamless-coop/actions/workflows/ci.yml)
 
-Play Monster Hunter Wilds' **main story together from the first step of every story quest** — ride, talk, investigate,
-fight small monsters and watch story cutscenes as one party — instead of soloing to each quest's cutscene and regrouping
+> **This fork** continues [Hunterjet/mhwilds-seamless-coop](https://github.com/Hunterjet/mhwilds-seamless-coop) (MIT,
+> by José Parada) for one private group of friends. Builds and releases come from GitHub Actions; see
+> [Install](#install) and [docs/dev-environment.md](docs/dev-environment.md).
+
+Play Monster Hunter Wilds' **main story together from the first step of every story quest**: ride, talk, investigate,
+fight small monsters and watch story cutscenes as one party, instead of soloing to each quest's cutscene and regrouping
 through SOS.
 
 > **Status: early development (Phase 2 of 8).** Nothing here is playable yet. The groundwork is done: the in-game
@@ -29,9 +33,23 @@ Requirements (planned): PC (Steam), latest game version, [REFramework](https://g
 **Everyone in the party needs the mod and must be Steam friends with each other.** No crossplay with consoles in
 seamless mode.
 
+## Install
+
+From [Releases](https://github.com/ariel-lesmana/mhwilds-seamless-coop/releases): put the zip, `install-mod.ps1` and
+`remove-mod.ps1` in one folder, quit the game, then in PowerShell:
+
+```
+powershell -ExecutionPolicy Bypass -File install-mod.ps1
+```
+
+It copies your saves to `Documents\MHWilds-save-<date>` and checks the copy, then installs the pinned REFramework
+(SHA-256 checked) and the mod. `remove-mod.ps1` takes both out again: run it before normal online play.
+Today's release is made for game Ver.1.43 (Steam build 26623353) with REFramework nightly-01476.
+
 ## Building from source
 
-Windows, VS 2022 Build Tools (MSVC x64), CMake ≥ 3.25, Ninja. In a *x64 Native Tools* / vcvars64 shell:
+GitHub Actions builds every push ([docs/dev-environment.md](docs/dev-environment.md)). Locally: Windows, MSVC x64,
+CMake ≥ 3.25, Ninja. In a *x64 Native Tools* / vcvars64 shell:
 
 ```
 cmake --preset release
@@ -40,8 +58,7 @@ ctest --preset release
 ```
 
 The first configure downloads the pinned REFramework plugin header and its Lua 5.4.3 sources, plus Catch2. Layout:
-`src/lua/` (the REFramework Lua mod), `src/plugin/` (`seamless_net.dll`), `tests/`. Developers deploy with
-`tools/deploy.ps1 -Mod`; see [docs/dev-environment.md](docs/dev-environment.md).
+`src/lua/` (the REFramework Lua mod), `src/plugin/` (`seamless_net.dll`), `tests/`.
 
 ## Documentation
 
@@ -51,7 +68,7 @@ The first configure downloads the pinned REFramework plugin header and its Lua 5
 | [docs/implementation-plan.md](docs/implementation-plan.md) | How it will be built: architecture, diagrams, protocol, RE spike, roadmap, risks |
 | [docs/design/f1-story-together.md](docs/design/f1-story-together.md) | Draft design for story co-op (F1) after the RE findings, with open decisions |
 | [docs/re/](docs/re/game-model.md) | Reverse-engineering notes: the game model and the trace analyses |
-| [docs/dev-environment.md](docs/dev-environment.md) | Toolchain, game-side dev setup (and how to revert it), agent tooling |
+| [docs/dev-environment.md](docs/dev-environment.md) | How this fork builds, releases, updates REFramework and is installed and removed |
 | [docs/testing/remote-testing.md](docs/testing/remote-testing.md) | How two-player testing works with a remote tester |
 | [docs/research/](docs/research/00-research-summary.md) | Research notes (reference mods, Wilds multiplayer, community sentiment, modding ecosystem, RE tooling, game internals) |
 
@@ -67,4 +84,5 @@ likely to draw attention, and it can be turned off. The risk cannot be ruled out
 ## Licence
 
 [MIT](LICENSE). Monster Hunter Wilds is © CAPCOM; this project is unofficial and not affiliated with Capcom.
-AI assistance (GitHub Copilot) is used in research and development and disclosed here.
+Original work by José Parada ([Hunterjet](https://github.com/Hunterjet)) with GitHub Copilot; this fork's changes are
+made with Claude. AI assistance is disclosed here.

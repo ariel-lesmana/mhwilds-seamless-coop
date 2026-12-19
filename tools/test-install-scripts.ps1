@@ -1,0 +1,67 @@
+<#
+.SYNOPSIS
+  CI test for install-mod.ps1 and remove-mod.ps1 on a fake Steam folder and a fake game folder (never a real game).
+  Downloads the real pinned REFramework.zip. Runs on Windows PowerShell 5.1.
+    powershell -File tools\test-install-scripts.ps1 -ModZip dist\seamless-coop-<version>.zip
+#>
+param([Parameter(Mandatory = $true)][string]$ModZip)
+$ErrorActionPreference = 'Stop'
+$root = Join-Path $env:TEMP ('seamless-coop-test-' + [guid]::NewGuid().ToString('N'))
+$steam = Join-Path $root 'steam'
+$game = Join-Path $root 'game'
+$bk = Join-Path $root 'backups'
+$remote = Join-Path $steam 'userdata\1001\2246340\remote'
+New-Item -ItemType Directory -Force -Path (Join-Path $remote 'sub'), $game, $bk | Out-Null
+[IO.File]::WriteAllBytes((Join-Path $remote 'data001Slot.bin'), [byte[]](1..200))
+[IO.File]::WriteAllBytes((Join-Path $remote 'sub\x.bin'), [byte[]](7, 7, 7))
+# The fake game is a copy of ping.exe, so the "game is running" case can start it under the game's process name.
+Copy-Item "$env:WINDIR\System32\PING.EXE" (Join-Path $game 'MonsterHunterWilds.exe')
+$install = Join-Path $PSScriptRoot 'install-mod.ps1'
+$remove = Join-Path $PSScriptRoot 'remove-mod.ps1'
+
+function Run([string]$Script, [string[]]$Extra) {
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $Script -GameDir $game -SteamDir $steam -BackupRoot $bk @Extra |
+        ForEach-Object { Write-Host "    $_" }
+    return $LASTEXITCODE
+}
+function Check([bool]$Ok, [string]$What) {
+    if (-not $Ok) { throw "FAIL: $What" }
+    Write-Host "ok: $What" -ForegroundColor Green
+}
+function GameFiles { (@(Get-ChildItem -LiteralPath $game -Force | ForEach-Object { $_.Name }) | Sort-Object) -join ',' }
+
+Check ((Run $install @('-ModZip', $ModZip, '-DryRun')) -eq 0) 'dry run passes'
+Check ((GameFiles) -eq 'MonsterHunterWilds.exe') 'dry run leaves the game folder as it was'
+$copy = @(Get-ChildItem -LiteralPath $bk -Directory -Filter 'MHWilds-save-*')
+Check ($copy.Count -eq 1 -and (Test-Path (Join-Path $copy[0].FullName '1001\sub\x.bin'))) 'dry run copies the saves'
+
+Check ((Run $install @('-ModZip', $ModZip)) -eq 0) 'install passes'
+Check (Test-Path (Join-Path $game 'dinput8.dll')) 'dinput8.dll installed'
+Check (Test-Path (Join-Path $game 'reframework\plugins\seamless_net.dll')) 'seamless_net.dll installed'
+Check (Test-Path (Join-Path $game 'reframework\autorun\seamless_coop.lua')) 'Lua mod installed'
+Check ((GameFiles) -eq 'dinput8.dll,MonsterHunterWilds.exe,reframework') 'nothing else lands in the game folder'
+Check ((Run $install @('-ModZip', $ModZip)) -eq 2) 'a second install stops (dinput8.dll already there)'
+
+$p = Start-Process -FilePath (Join-Path $game 'MonsterHunterWilds.exe') -ArgumentList '-n', '60', '127.0.0.1' -WindowStyle Hidden -PassThru
+try {
+    Check ((Run $remove @()) -eq 2) 'remove stops while the game runs'
+    Check (Test-Path (Join-Path $game 'dinput8.dll')) 'nothing removed while the game runs'
+} finally { Stop-Process -Id $p.Id -Force; $p.WaitForExit() }
+
+Check ((Run $remove @('-DryRun')) -eq 0) 'remove dry run passes'
+Check (Test-Path (Join-Path $game 'dinput8.dll')) 'remove dry run moves nothing'
+New-Item -ItemType File -Path (Join-Path $game 're2_framework_log.txt') | Out-Null
+Check ((Run $remove @()) -eq 0) 'remove passes'
+Check ((GameFiles) -eq 'MonsterHunterWilds.exe') 'game folder back as before'
+$moved = @(Get-ChildItem -LiteralPath $bk -Directory -Filter 'MHWilds-mod-removed-*')
+Check ($moved.Count -eq 1 -and (Test-Path (Join-Path $moved[0].FullName 'reframework\plugins\seamless_net.dll'))) 'removed files kept in the backup folder'
+Check ((Run $remove @()) -eq 0) 'remove with nothing installed passes'
+
+$p = Start-Process -FilePath (Join-Path $game 'MonsterHunterWilds.exe') -ArgumentList '-n', '60', '127.0.0.1' -WindowStyle Hidden -PassThru
+try {
+    Check ((Run $install @('-ModZip', $ModZip)) -eq 2) 'install stops while the game runs'
+    Check ((GameFiles) -eq 'MonsterHunterWilds.exe') 'nothing installed while the game runs'
+} finally { Stop-Process -Id $p.Id -Force; $p.WaitForExit() }
+
+Remove-Item -LiteralPath $root -Recurse -Force
+Write-Host 'All install/remove checks passed.' -ForegroundColor Green
