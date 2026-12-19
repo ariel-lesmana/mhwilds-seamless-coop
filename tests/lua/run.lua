@@ -10,6 +10,7 @@ local FILES = {
     "test_json", "test_util_log", "test_events", "test_scheduler", "test_config", "test_hotkeys",
     "test_protocol", "test_peers", "test_loopback", "test_handshake", "test_build_check", "test_discovery",
     "test_party", "test_main", "test_coop", "test_follow_story", "test_watch", "test_parts", "test_signatures",
+    "test_probe",
 }
 
 local only = arg[2]

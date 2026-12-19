@@ -168,14 +168,16 @@ t.test("parts: step 6 tells a story-event drop from other drops and falls back t
     local w = boot()
     w.ann_says_hello()
     w.toggle("relink", true)
-    w.game.sdk.fire("leaveLinkPartySync", { 0, {}, 1, 1 })
+    t.ok(w.logged("relink: watching app%.NetworkRequestManager%.INet_LinkParty%.leaveLinkPartySync%(System%.Boolean, "
+        .. "app%.Net_Party%.PARTY_SYNC_OPTION%)"))
+    w.game.sdk.fire(fakes.LEAVE_SYNC, { 0, {}, 1, 1 })
     w.frames(0.2)
     t.ok(w.logged("relink: the game left Environment Link %(option 1%): would re%-link now; the act is locked, so the party regroups at the hunt %(M1%)"))
-    w.game.sdk.fire("leaveLinkPartySync", { 0, {}, 0, 0 })
+    w.game.sdk.fire(fakes.LEAVE_SYNC, { 0, {}, 0, 0 })
     w.frames(0.2)
     t.ok(w.logged("option 0%): not a story event %(option 0%): nothing to do"))
     w.toggle("relink", false)
-    w.game.sdk.fire("leaveLinkPartySync", { 0, {}, 1, 1 })
+    w.game.sdk.fire(fakes.LEAVE_SYNC, { 0, {}, 1, 1 })
     w.frames(0.2)
     local n = 0
     for _, l in ipairs(w.app.log:lines()) do

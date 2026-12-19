@@ -73,9 +73,7 @@ function M.sdk(types, singletons)
         local t = types[name]
         if not t then return nil end
         local td = { name = name }
-        function td:get_method(sig)
-            local spec = t.methods and t.methods[sig]
-            if not spec then return nil end
+        local function handle(sig, spec)
             if type(spec) == "function" then spec = { fn = spec } end
             local mname = sig:match("^([^(]+)")
             return {
@@ -84,6 +82,16 @@ function M.sdk(types, singletons)
                 get_param_types = function() return spec.params or {} end,
                 is_static = function() return spec.static == true end,
             }
+        end
+        function td:get_method(sig)
+            local spec = t.methods and t.methods[sig]
+            if not spec then return nil end
+            return handle(sig, spec)
+        end
+        function td:get_methods()
+            local out = {}
+            for sig, spec in pairs(t.methods or {}) do out[#out + 1] = handle(sig, spec) end
+            return out
         end
         function td:get_field(fname)
             if not t.fields or t.fields[fname] == nil then return nil end
@@ -168,6 +176,9 @@ function M.guid(d1, d2, d3, bytes)
     return { get_field = function(_, name) return f[name] end }
 end
 
+-- Net_Party's leaveLinkPartySync as build 26623353 names it (the hook name tests fire).
+M.LEAVE_SYNC = "app.NetworkRequestManager.INet_LinkParty.leaveLinkPartySync"
+
 -- A fake game implementing every registry entry. members: list of
 -- { valid, self, hunter (guid), name, platform, index, progress, sync }.
 function M.game(opts)
@@ -208,7 +219,8 @@ function M.game(opts)
         ["app.Net_Party"] = { methods = {
             addQuestInviteNotify = { fn = function() end,
                 params = { M.ptype("app.Net_UserInfo", "obj"), M.ptype("app.MissionIDList.ID", "enum") } },
-            leaveLinkPartySync = { fn = function() end,
+            -- build 26623353: only the explicit interface method, no plain leaveLinkPartySync
+            [M.LEAVE_SYNC .. "(System.Boolean, app.Net_Party.PARTY_SYNC_OPTION)"] = { fn = function() end,
                 params = { M.ptype("System.Boolean", "prim"), M.ptype("app.Net_Party.PARTY_SYNC_OPTION", "enum") } },
         } },
         ["app.Net_Party.PARTY_SYNC_OPTION"] = { fields = { LEAVE_StoryEvent = 1 } },

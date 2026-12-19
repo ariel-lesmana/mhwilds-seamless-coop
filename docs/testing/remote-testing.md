@@ -19,8 +19,10 @@
 2. **Short, scripted sessions** (30–60 min), one goal each, written in plain language and booked in advance.
 3. **Both PCs log everything.** After each session the tester runs `collect-logs.ps1` and sends the zip.
    Logs never contain the OS user name or full Steam IDs.
-4. **Test characters** in a spare save slot (Wilds has 3 per account), so main saves are never involved and "same story
-   point" is easy to arrange.
+4. **Test characters** in a spare character slot (Wilds has 3 per account), so the main character's story is never
+   played and "same story point" is easy to arrange. A slot is not a save of its own: every character of the account
+   is in the same save files (the `win64_save` folder), so a save of the test character rewrites the file the main
+   character is in too. The install copies that whole folder first.
 5. **Private Link Party with just the two players.** Modded builds never go into public lobbies.
 6. **Informed consent.** Before the first session the tester is told plainly that any online mod carries account risk
    (see the README risk statement).

@@ -63,9 +63,11 @@ M.entries = {
     { id = "Net_Party.addQuestInviteNotify", kind = "method", type = "app.Net_Party", sig = "addQuestInviteNotify",
       params = { "app.Net_UserInfo" }, feature = "auto_accept" },
 
-    -- relink (step 6): the game leaves Environment Link, with the reason (game-model.md §3, "Join/leave sync")
-    { id = "Net_Party.leaveLinkPartySync", kind = "method", type = "app.Net_Party", sig = "leaveLinkPartySync",
-      params = { "System.Boolean" }, feature = "relink" },
+    -- relink (step 6): the game leaves Environment Link, with the reason (game-model.md §3, "Join/leave sync").
+    -- On build 26623353 Net_Party has it only as an explicit interface method, under this name (signatures.log).
+    { id = "Net_Party.leaveLinkPartySync", kind = "method", type = "app.Net_Party",
+      sig = "app.NetworkRequestManager.INet_LinkParty.leaveLinkPartySync(System.Boolean, app.Net_Party.PARTY_SYNC_OPTION)",
+      params = { "System.Boolean", "app.Net_Party.PARTY_SYNC_OPTION" }, feature = "relink" },
     { id = "PARTY_SYNC_OPTION.LEAVE_StoryEvent", kind = "enum", type = "app.Net_Party.PARTY_SYNC_OPTION",
       name = "LEAVE_StoryEvent", feature = "relink" },
 

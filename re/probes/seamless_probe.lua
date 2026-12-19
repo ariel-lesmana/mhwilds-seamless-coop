@@ -5,7 +5,10 @@
 -- It never changes game state: every hook lets the original method run unchanged (CALL_ORIGINAL), and the state
 -- snapshots only call getters / read fields. Arguments are logged as numbers, enum values or type names only, never
 -- strings or player identifiers. A System.Guid argument is logged only as its role in the Link Party, e.g.
--- "<Guid:m1.hunter>" (member 1's hunter ID), "<Guid:self.user>", "<Guid:other>" or "<Guid:zero>": never its value.
+-- "<Guid:m1.hunter>" (member 1's hunter ID), "<Guid:self.user>", "<Guid:other#2>" or "<Guid:zero>": never its value.
+-- A String is logged only as a tag, "<String:#3>" or "<String:empty>": the same text gets the same tag for this start,
+-- so the trace shows where a string came from (an invite packet's field, then an accept call) without the text.
+-- Number tags are kept in memory only.
 --
 -- Off until switched on: the mod's panel (Seamless Co-op > Test parts > Step 4) or "part_probe": true in
 -- reframework/data/seamless_coop/config.json. Nothing is hooked or written while it has never been on; switched off
@@ -14,7 +17,7 @@
 -- https://github.com/ariel-lesmana/mhwilds-seamless-coop, based on github.com/Hunterjet/mhwilds-seamless-coop (MIT).
 -- Research tool, shipped beside the mod in the test build as reframework/autorun/seamless_coop_probe.lua.
 
-local VERSION = "0.1.4"
+local VERSION = "0.1.5"
 
 local CFG = {
     snapshot_interval = 1.0, -- seconds between state checks (a line is written only when something changed)
@@ -72,13 +75,17 @@ local TARGETS = {
     { type = "app.cMissionHaltController", patterns = {
         "^start", "^end", "^req", "^set%u", "^on%u", "^notify", "^halt", "^Halt",
     } },
-    { type = "app.Net_Party", patterns = { "." }, census = { "receiveNetPacket" } },
+    -- methods: steps 5 and 6 calls that GETTERS would veto ("^check", "^update", "^can" also catches "cancel")
+    { type = "app.Net_Party", patterns = { "." }, census = { "receiveNetPacket" }, methods = {
+        "checkAndAcceptSyncQuest", "updateQuestInvite", "updateSyncInvite", "cancelInvitaLinkPartySyncAll",
+        "cancelInviteLinkPartQuest", "cancelSendInviteAll",
+    } },
     { type = "app.NetworkRequestManager", methods = {
         "createSession", "searchSession", "joinSession", "leaveSession", "updateSession", "reserveCreateRescue",
         "autoMatching", "inviteLinkParty", "inviteLinkPartyQuest", "inviteLinkPartySync", "acceptInviteLinkParty",
         "acceptInviteLinkPartyQuest", "acceptInviteLinkPartySync", "leaveLinkPartySync", "removeInviteLinkPartyQuest",
         "removeInviteLinkPartySync", "createSessionCallback", "searchSessionCallback", "joinSessionCallback",
-        "callbackInvitationJoinLinkParty",
+        "callbackInvitationJoinLinkParty", "inviteLinkPartySyncCancel",
     } },
     { type = "app.Net_UserInfoManager", methods = { "onJoinMember", "onLeaveMember" } },
     { type = "app.Net_LateJoinSync", patterns = { "." } },
@@ -113,7 +120,7 @@ local state = {
     hooks_ok = 0, hooks_failed = 0, failed = {}, missing = {}, handles = {},
     census = {}, last_snapshot_str = nil, marks = 0, mark_label = "", key_down = false,
     next_snapshot = 0, next_census = 0, next_flush = 0, errors = 0, last_error = nil,
-    on = false, started = false, roles = {},
+    on = false, started = false, roles = {}, tags = {}, ntags = { Guid = 0, String = 0 },
 }
 
 local function rel() return math.floor((os.clock() - state.t0) * 1000 + 0.5) / 1000 end
@@ -123,13 +130,14 @@ local function utc() local ok, v = pcall(os.time); return ok and v or nil end
 -- Minimal JSON encoder (stable, no dependencies)
 ---------------------------------------------------------------------------------------------------------------------
 local encode
+local NULL = {} -- a null argument, so an argument list keeps its length (a Lua nil would end it)
 local ESC = { ['"'] = '\\"', ["\\"] = "\\\\", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t" }
 local function enc_str(s)
     return '"' .. s:gsub('[%c"\\]', function(c) return ESC[c] or string.format("\\u%04x", c:byte()) end) .. '"'
 end
 encode = function(v)
     local t = type(v)
-    if v == nil then return "null"
+    if v == nil or v == NULL then return "null"
     elseif t == "boolean" then return v and "true" or "false"
     elseif t == "number" then
         if v ~= v or v == math.huge or v == -math.huge then return "null" end
@@ -228,12 +236,52 @@ local function guid_str(g)
         g:get_field("mData2"), g:get_field("mData3"), b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8])
 end
 
+-- "#n" for a value seen before in this start, a new number otherwise (state.tags, memory only).
+local function tag(kind, value)
+    local key = kind .. ":" .. value
+    if not state.tags[key] then
+        state.ntags[kind] = state.ntags[kind] + 1
+        state.tags[key] = "#" .. state.ntags[kind]
+    end
+    return state.tags[key]
+end
+
 -- A Guid argument as its role among the Link Party's hunter and user IDs (state.roles, refreshed by snapshot()).
 local function guid_role(ptr)
     local ok, s = pcall(function() return guid_str(sdk.to_valuetype(ptr, "System.Guid")) end)
     if not ok then return "<Guid>" end
     if s == ZERO_GUID then return "<Guid:zero>" end
-    return "<Guid:" .. (state.roles[s] or "other") .. ">"
+    return "<Guid:" .. (state.roles[s] or ("other" .. tag("Guid", s))) .. ">"
+end
+
+-- A String (Lua string or managed System.String) as its tag, never its text.
+local function str_tag(v)
+    if type(v) ~= "string" and v ~= nil then
+        local ok, s = pcall(function() return v:call("ToString()") end)
+        v = ok and s or nil
+    end
+    if type(v) ~= "string" then return "<String>" end
+    if v == "" then return "<String:empty>" end
+    return "<String:" .. tag("String", v) .. ">"
+end
+
+-- Objects steps 5 and 6 pass around, written with these fields (numbers and enums as values, strings as tags), so
+-- the trace shows which quest or invite an accept call got.
+local OBJ_FIELDS = {
+    ["app.cActiveQuestData"] = { "_MissionId", "_MissionType" },
+    ["app.net_packet.cSysQuestInvite"] = { "QuestId", "IsAutoAccept", "SessionId", "Password" },
+    ["app.net_packet.cSysPartyInviteSync"] = { "session_id", "stage_Id", "host_progress", "password" },
+    ["app.Net_Party.InvitedLinkParty"] = { "_Stage", "_HostProgress", "_Password" },
+}
+
+local function field_text(obj, name)
+    local ok, v = pcall(obj.get_field, obj, name)
+    if not ok then return "?" end
+    if v == nil or type(v) == "number" or type(v) == "boolean" then return tostring(v) end
+    if type(v) == "string" then return str_tag(v) end
+    local okt, tn = pcall(function() return v:get_type_definition():get_full_name() end)
+    if okt and tn == "System.String" then return str_tag(v) end
+    return "@" .. short_type(okt and tn or "?")
 end
 
 local function render_arg(ptr, kind)
@@ -243,7 +291,13 @@ local function render_arg(ptr, kind)
         local obj = sdk.to_managed_object(ptr)
         if obj == nil then return nil end
         local td = obj:get_type_definition()
-        return "@" .. short_type(td and td:get_full_name())
+        local name = td and td:get_full_name()
+        if name == "System.String" then return str_tag(obj) end
+        local fields = OBJ_FIELDS[name]
+        if not fields then return "@" .. short_type(name) end
+        local parts = {}
+        for i, f in ipairs(fields) do parts[i] = f .. "=" .. field_text(obj, f) end
+        return "@" .. short_type(name) .. "{" .. table.concat(parts, ",") .. "}"
     end
     if kind:sub(1, 3) == "vt:" then return "<" .. kind:sub(4) .. ">" end
     if kind == "?" then return "?" end
@@ -287,7 +341,8 @@ local function on_call(h, args)
     local a = {}
     for i = 1, h.nparams do
         local ok, v = pcall(render_arg, args[h.base + i - 1], h.kinds[i])
-        a[i] = ok and v or ("<err:" .. tostring(v):sub(1, 80) .. ">")
+        if not ok then v = "<err:" .. tostring(v):sub(1, 80) .. ">" elseif v == nil then v = NULL end
+        a[i] = v -- false stays false (0.1.4 wrote a false Boolean as "<err:false>", a null as "<err:nil>")
     end
     emit({ t = rel(), k = "call", m = h.label, a = a })
 end
