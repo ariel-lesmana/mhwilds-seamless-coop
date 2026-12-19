@@ -50,7 +50,11 @@ $commit = (& git -C $repo rev-parse --short HEAD 2>$null)
     'reframework\data\seamless_coop\.'
     ''
     'Test build: Insert > Script Generated UI > Seamless Co-op > Test parts has one switch per step (3 to 7).'
-    'Steps 5 to 7 only watch and log what they would do; nothing in this build changes the game or your saves.'
+    'Steps 5 to 7 only watch and log what they would do: they call nothing in the game.'
+    'Saves: the mod never writes them, it only copies the save folder at launch. Whether the game leaves your saves'
+    'as it would without the mod is not shown: in one title-screen check, with an earlier test build (test2), the game'
+    'rewrote both save files before any key was pressed, and whether it does that without the mod is not known yet.'
+    'All characters are in the same save files: test characters only, and let install-mod.ps1 copy the save folder first.'
     'After a test: collect-logs.ps1 from the same Release (before remove-mod.ps1), then send the zip from the Desktop.'
 ) | Set-Content (Join-Path $stage 'README.txt') -Encoding ASCII
 

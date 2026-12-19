@@ -633,7 +633,7 @@ end)
 
 re.on_draw_ui(function()
     if not imgui.tree_node("Seamless Co-op probe " .. VERSION) then return end
-    imgui.text("Read-only research probe. It never changes the game.")
+    imgui.text("Read-only research probe: it watches game calls and writes a log.")
     if not state.on then
         imgui.text("Off. Switch it on in Seamless Co-op > Test parts > Step 4.")
         imgui.tree_pop()

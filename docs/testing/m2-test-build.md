@@ -1,4 +1,4 @@
-# M2 test build (0.2.0-test3): what each part assumes and which log line decides it
+# M2 test build (0.2.0-test4): what each part assumes and which log line decides it
 
 Steps 3 to 7 of the plan, each a switch in the panel (Insert > Script Generated UI > Seamless Co-op > Test parts)
 with its own log prefix in `reframework/data/seamless_coop/logs/session-N.log`. Code: `src/lua/seamless_coop/features/`.
@@ -8,8 +8,9 @@ stays locked until a test log shows the game call it needs, with its real parame
 game routine is called with arguments nobody has seen.
 
 **Saves:** the mod never writes save files; seamless_net only reads the save folder to copy it at launch. That the
-game leaves the saves as they would be without the mod is not shown: in a title-screen check with this build the game
-rewrote both save files before any key was pressed, and whether it does that without the mod too is not known yet.
+game leaves the saves as they would be without the mod is not shown: in a title-screen check with an earlier test build
+(test2) the game rewrote both save files before any key was pressed, and whether it does that without the mod too is
+not known yet. As of 20 Dec 2026 no later test build has run in the game.
 Every character of an account is in the same save files, so test characters only, and the install copies the save
 folder first.
 
