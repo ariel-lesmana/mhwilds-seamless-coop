@@ -97,7 +97,8 @@ t.test("build_check: the real registry is well formed", function()
         ids[e.id] = true
         t.ok(real.features[e.feature], "feature of " .. e.id)
         t.ok(({ type = true, method = true, field = true, enum = true })[e.kind], "kind of " .. e.id)
-        if e.kind == "method" then t.ok(e.sig:find("%(.*%)$"), "signature of " .. e.id) end
+        -- A full signature, or a bare method name (resolved by name; parts.lua checks and logs its parameters).
+        if e.kind == "method" then t.ok(e.sig:find("%(.*%)$") or e.sig:find("^[%w_]+$"), "signature of " .. e.id) end
     end
     t.ok(real.features.core.required)
 end)
