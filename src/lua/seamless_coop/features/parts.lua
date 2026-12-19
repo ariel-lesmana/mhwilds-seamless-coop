@@ -1,5 +1,5 @@
 -- The M2 test parts (docs/testing/m2-test-build.md): steps 3 to 7, each with its own switch (config part_<name>) and
--- its own log lines ("link:", "probe:", "auto_accept:", "relink:", "follow:"). Steps 5 to 7 watch what the game does
+-- its own log lines ("link:", "probe:", "signatures:", "auto_accept:", "relink:", "follow:"). Steps 5 to 7 watch what the game does
 -- and log what the mod would do. Their acts stay locked (M.LOCKED) until a test log shows the game call each needs:
 -- no game routine is called with arguments nobody has seen yet.
 local coop = require("seamless_coop.features.coop")
@@ -8,14 +8,17 @@ local watch = require("seamless_coop.game.watch")
 local sdk_env = require("seamless_coop.game.sdk_env")
 local json = require("seamless_coop.core.json")
 local util = require("seamless_coop.core.util")
+local signatures = require("seamless_coop.game.signatures")
 
 local M = {}
 
-M.ORDER = { "link", "probe", "auto_accept", "relink", "follow_story" }
+M.ORDER = { "link", "probe", "signatures", "auto_accept", "relink", "follow_story" }
+M.SIGNATURES_FILE = "seamless_coop/logs/signatures.log"
 
 M.LABELS = {
     link = "Step 3: find and check modded friends",
     probe = "Step 4: research probe (writes a trace)",
+    signatures = "Step 4: list the game calls steps 5 to 7 need (read only, once per start)",
     auto_accept = "Step 5: join the leader's hunt (watch only)",
     relink = "Step 6: stay linked through the story (watch only)",
     follow_story = "Step 7: follow the leader's story (watch only)",
@@ -46,7 +49,7 @@ function M.start(app, env)
     app.parts = P
 
     local function available(name)
-        if name == "link" then return true end
+        if name == "link" or name == "signatures" then return true end
         if name == "probe" then return env.get_probe and env.get_probe() ~= nil end
         return app.party ~= nil and app.story ~= nil and feats[name] and feats[name].on
     end
@@ -255,10 +258,34 @@ function M.start(app, env)
         end)
     end
 
+    -- Step 4 (read only): the methods steps 5 to 7 need, from REFramework's type database, once per start or switch-on.
+    local sig_done = false
+    local function signatures_once()
+        if not active("signatures") then
+            sig_done, P.status.signatures = false, "off"
+            return
+        end
+        if sig_done then return end
+        sig_done = true
+        local ok, lines, summary = pcall(signatures.read, sdk)
+        local okf, fh = false, nil
+        if ok then okf, fh = pcall(env.io.open, M.SIGNATURES_FILE, "w") end
+        if ok and okf and fh then
+            fh:write(table.concat(lines, "\n"), "\n")
+            fh:close()
+            P.status.signatures = "written: " .. summary
+            log:info("signatures: %s, in logs/signatures.log", summary)
+        else
+            P.status.signatures = "failed: " .. (ok and "cannot write logs/signatures.log" or tostring(lines))
+            log:error("signatures: %s", P.status.signatures)
+        end
+    end
+
     local last_switch = {}
     app.sched:every("parts", 1.0, function()
         link_summary()
         probe_sync()
+        signatures_once()
         for _, name in ipairs({ "auto_accept", "relink", "follow_story" }) do
             local on = active(name) == true
             if last_switch[name] ~= on then

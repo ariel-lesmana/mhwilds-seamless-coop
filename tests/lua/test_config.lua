@@ -55,6 +55,7 @@ end)
 t.test("config: test parts default off except step 3, test characters is a list of GUIDs", function()
     local cfg = config.new(store(nil))
     t.eq(cfg:get("part_link"), true)
+    t.eq(cfg:get("part_signatures"), true)
     for _, k in ipairs({ "part_probe", "part_auto_accept", "part_relink", "part_follow_story" }) do
         t.eq(cfg:get(k), false, k)
     end

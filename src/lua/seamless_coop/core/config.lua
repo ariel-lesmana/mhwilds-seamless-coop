@@ -25,6 +25,7 @@ M.DEFAULTS = {
     -- Test parts of the M2 test build (docs/testing/m2-test-build.md), each with its own switch in the panel.
     part_link = true,          -- step 3: modded Link Party members find and check each other
     part_probe = false,        -- step 4: watch-only research probe (seamless_coop_probe.lua) writes a trace
+    part_signatures = true,    -- step 4: method signatures steps 5 to 7 need, read from the type database (read only)
     part_auto_accept = false,  -- step 5: the leader's hunt invite (watch and decide; the accept call is locked)
     part_relink = false,       -- step 6: Environment Link dropped by a story event (watch and decide; locked)
     part_follow_story = false, -- step 7: follow the leader's story (watch and decide; recording is locked)
@@ -53,6 +54,7 @@ local RULES = {
     dev_selftest = { type = "boolean" },
     part_link = { type = "boolean" },
     part_probe = { type = "boolean" },
+    part_signatures = { type = "boolean" },
     part_auto_accept = { type = "boolean" },
     part_relink = { type = "boolean" },
     part_follow_story = { type = "boolean" },

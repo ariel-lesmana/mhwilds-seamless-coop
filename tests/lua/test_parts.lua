@@ -84,7 +84,7 @@ local function no_personal_data(w)
     end
 end
 
-t.test("parts: the panel has one switch per step; only step 3 is on at first", function()
+t.test("parts: the panel has one switch per step; only step 3 and the signature list are on at first", function()
     local w = boot()
     w.draw()
     for _, name in ipairs(parts.ORDER) do
@@ -93,9 +93,25 @@ t.test("parts: the panel has one switch per step; only step 3 is on at first", f
             if c.name == "checkbox" and c.args[1] == parts.LABELS[name] then found = c end
         end
         t.ok(found, name)
-        t.eq(found.args[2], name == "link", name)
+        t.eq(found.args[2], name == "link" or name == "signatures", name)
     end
     t.ok(w.imgui.has_text("not marked as a test character") or w.imgui.has_text("NOT a test character"))
+end)
+
+t.test("parts: the signature list is written once at start, read only", function()
+    local w = boot()
+    local buf = w.store.files[parts.SIGNATURES_FILE]
+    t.ok(buf and buf.closed, "file written and closed")
+    t.ok(w.app.parts.status.signatures:find("^written: %d of 5 types read"), w.app.parts.status.signatures)
+    t.ok(w.logged("signatures: %d of 5 types read.*in logs/signatures.log"))
+    w.frames(3)
+    local n = 0
+    for _, l in ipairs(w.app.log:lines()) do
+        if l:find("signatures: ", 1, true) then n = n + 1 end
+    end
+    t.eq(n, 1, "once per start")
+    w.toggle("signatures", false)
+    t.eq(w.app.parts.status.signatures, "off")
 end)
 
 t.test("parts: step 3 logs how many party members are modded and compatible", function()
