@@ -77,15 +77,15 @@ if ($saves.Count -eq 0) { Stop-Here 'No Monster Hunter Wilds save folder found u
 if (-not $BackupRoot) { $BackupRoot = [Environment]::GetFolderPath('MyDocuments') }
 $dest = Join-Path $BackupRoot ('MHWilds-save-' + (Get-Date -Format 'yyyy-MM-dd-HHmmss'))
 foreach ($src in $saves) {
-    $files = @(Get-ChildItem -LiteralPath $src -Recurse -File)
+    $files = @(Get-ChildItem -LiteralPath $src -Recurse -File -Name)
     if ($files.Count -eq 0) { Stop-Here "The save folder is empty: $src" }
     $to = Join-Path $dest (Split-Path (Split-Path (Split-Path $src -Parent) -Parent) -Leaf)
     New-Item -ItemType Directory -Force -Path $to | Out-Null
     Copy-Item -Path (Join-Path $src '*') -Destination $to -Recurse -Force
-    foreach ($f in $files) {
-        $copy = $to + $f.FullName.Substring($src.Length)
-        if (-not (Test-Path -LiteralPath $copy) -or (Get-Sha $copy) -ne (Get-Sha $f.FullName)) {
-            Stop-Here "The save copy does not match the save: $($f.Name). Nothing installed."
+    foreach ($rel in $files) {
+        $copy = Join-Path $to $rel
+        if (-not (Test-Path -LiteralPath $copy) -or (Get-Sha $copy) -ne (Get-Sha (Join-Path $src $rel))) {
+            Stop-Here "The save copy does not match the save: $rel. Nothing installed."
         }
     }
     Write-Host "Saves copied and checked: $($files.Count) files in $to" -ForegroundColor Green

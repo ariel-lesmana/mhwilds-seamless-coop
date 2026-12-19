@@ -56,13 +56,12 @@ New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $zip = Join-Path $OutDir "$name.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
-$root = $stage.TrimEnd('\') + '\'
+# -Name gives paths relative to $stage: cutting FullName by length broke when TEMP is a short (8.3) path, as on CI.
 $archive = [System.IO.Compression.ZipFile]::Open($zip, 'Create')
 try {
-    foreach ($f in Get-ChildItem $stage -Recurse -File) {
-        $entry = $f.FullName.Substring($root.Length).Replace('\', '/')
-        [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $f.FullName, $entry,
-            [System.IO.Compression.CompressionLevel]::Optimal)
+    foreach ($rel in Get-ChildItem -LiteralPath $stage -Recurse -File -Name) {
+        [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, (Join-Path $stage $rel),
+            $rel.Replace('\', '/'), [System.IO.Compression.CompressionLevel]::Optimal)
     }
 } finally {
     $archive.Dispose()
