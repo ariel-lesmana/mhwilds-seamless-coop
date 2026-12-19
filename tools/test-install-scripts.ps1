@@ -43,6 +43,7 @@ Check ((Run $install @('-ModZip', $ModZip)) -eq 0) 'install passes'
 Check (Test-Path (Join-Path $game 'dinput8.dll')) 'dinput8.dll installed'
 Check (Test-Path (Join-Path $game 'reframework\plugins\seamless_net.dll')) 'seamless_net.dll installed'
 Check (Test-Path (Join-Path $game 'reframework\autorun\seamless_coop.lua')) 'Lua mod installed'
+Check (Test-Path (Join-Path $game 'reframework\autorun\seamless_coop_probe.lua')) 'research probe installed beside the mod'
 Check ((GameFiles) -eq 'dinput8.dll,MonsterHunterWilds.exe,reframework') 'nothing else lands in the game folder'
 Check ((Run $install @('-ModZip', $ModZip)) -eq 2) 'a second install stops (dinput8.dll already there)'
 
