@@ -3,6 +3,8 @@
 local version = require("seamless_coop.core.version")
 local util = require("seamless_coop.core.util")
 local S = require("seamless_coop.ui.strings_en")
+local parts_mod = require("seamless_coop.features.parts")
+local follow_story = require("seamless_coop.features.follow_story")
 
 local M = {}
 
@@ -80,6 +82,49 @@ local function draw_party(app, imgui)
     imgui.tree_pop()
 end
 
+-- Steps 3 to 7 of the M2 test build: one switch and one status line each (docs/testing/m2-test-build.md).
+local function draw_parts(app, imgui)
+    if not imgui.tree_node(S.parts_header) then return end
+    local P = app.parts
+    for _, name in ipairs(parts_mod.ORDER) do
+        local key = "part_" .. name
+        local changed, on = imgui.checkbox(parts_mod.LABELS[name], app.cfg:get(key))
+        if changed then app.actions.set_part(name, on) end
+        local status = P.status[name] or "-"
+        local color = P.active(name) and GREEN or GREY
+        if not P.available(name) or status:find("^cannot") or status:find("^stopped") then color = RED end
+        if status:find("^refused") then color = YELLOW end
+        imgui.text_colored("    " .. status, color)
+        if parts_mod.LOCKED[name] and P.active(name) then
+            imgui.text_colored("    Act locked until a test log shows " .. parts_mod.LOCKED[name], GREY)
+        end
+    end
+    -- Step 7 safety: this character and this launch's save backup.
+    local me
+    for _, m in ipairs(app.members or {}) do
+        if m.self then me = m end
+    end
+    if me and me.hunter then
+        local marked = follow_story.is_test_character(app.cfg:get("test_characters"), me.hunter)
+        imgui.text(string.format("This character: %s - %s", tostring(me.hunter_name or "?"),
+            marked and S.test_yes or S.test_no))
+        if marked then
+            if imgui.button(S.test_unmark) then app.actions.mark_test_character(false) end
+        elseif imgui.button(S.test_mark) then
+            app.actions.mark_test_character(true)
+        end
+    else
+        imgui.text(S.test_unknown)
+    end
+    local b = app.net_status and app.net_status.backup
+    if follow_story.backup_confirmed(b) then
+        imgui.text_colored(string.format("This launch's save backup: confirmed (%d files read back and equal)", b.files), GREEN)
+    else
+        imgui.text_colored("This launch's save backup: not confirmed" .. (b and (" (" .. tostring(b.state) .. ")") or ""), YELLOW)
+    end
+    imgui.tree_pop()
+end
+
 local function draw_dev(app, imgui)
     if not imgui.tree_node(S.dev_header) then return end
     imgui.text("Single-PC test peers over a fake network (150 ms +/- 30 ms one way).")
@@ -133,6 +178,7 @@ function M.draw(app, imgui)
         return
     end
     draw_status(app, imgui)
+    if app.parts then draw_parts(app, imgui) end
     if app.party then draw_party(app, imgui) end
     if app.cfg:get("dev_tools") then draw_dev(app, imgui) end
     draw_diag(app, imgui)

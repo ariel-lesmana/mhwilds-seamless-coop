@@ -9,7 +9,14 @@ M.features = {
     core = { label = "Core", required = true },
     story = { label = "Story point" },
     party = { label = "Link Party members" },
+    safe = { label = "Safe moment (conversation, cutscene)" },
+    auto_accept = { label = "Step 5: hunt invite" },
+    relink = { label = "Step 6: Environment Link dropped" },
+    follow_story = { label = "Step 7: follow the leader's story" },
 }
+
+-- Methods named without their parameter list resolve by name (first overload). Their parameter types are checked and
+-- logged when a part hooks them (features/parts.lua), so the log shows the real signature on today's game build.
 
 M.entries = {
     -- core
@@ -43,6 +50,32 @@ M.entries = {
       sig = "get_MemberListProgressId()", feature = "party" },
     { id = "Net_UserInfo.get_IsPartySync", kind = "method", type = "app.Net_UserInfo", sig = "get_IsPartySync()",
       feature = "party" },
+
+    -- safe: not in a story conversation or cutscene (game-model.md §6; the probe reads the same getters)
+    { id = "DialogueManager", kind = "type", type = "app.DialogueManager", feature = "safe" },
+    { id = "DialogueManager.get_IsTalking", kind = "method", type = "app.DialogueManager", sig = "get_IsTalking()",
+      feature = "safe" },
+    { id = "DemoMediator", kind = "type", type = "app.DemoMediator", feature = "safe" },
+    { id = "DemoMediator.isExistRequestPlaying", kind = "method", type = "app.DemoMediator",
+      sig = "isExistRequestPlaying()", feature = "safe" },
+
+    -- auto_accept (step 5): the game notes a Link Party member's quest invite (game-model.md §3, "Quest invites")
+    { id = "Net_Party.addQuestInviteNotify", kind = "method", type = "app.Net_Party", sig = "addQuestInviteNotify",
+      params = { "app.Net_UserInfo" }, feature = "auto_accept" },
+
+    -- relink (step 6): the game leaves Environment Link, with the reason (game-model.md §3, "Join/leave sync")
+    { id = "Net_Party.leaveLinkPartySync", kind = "method", type = "app.Net_Party", sig = "leaveLinkPartySync",
+      params = { "System.Boolean" }, feature = "relink" },
+    { id = "PARTY_SYNC_OPTION.LEAVE_StoryEvent", kind = "enum", type = "app.Net_Party.PARTY_SYNC_OPTION",
+      name = "LEAVE_StoryEvent", feature = "relink" },
+
+    -- follow_story (step 7): story steps the game records while a main mission runs (design f1 §4.2, run 1)
+    { id = "MissionController.setClearObjective", kind = "method", type = "app.MissionController",
+      sig = "setClearObjective", feature = "follow_story" },
+    { id = "MissionController.setMissionClear", kind = "method", type = "app.MissionController",
+      sig = "setMissionClear", feature = "follow_story" },
+    { id = "Net_UserInfo.get_PlName", kind = "method", type = "app.Net_UserInfo", sig = "get_PlName()",
+      feature = "follow_story" }, -- hunter name, shown in the panel only when marking a test character
 }
 
 return M

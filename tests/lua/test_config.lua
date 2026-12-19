@@ -51,3 +51,22 @@ t.test("config: set validates and save persists", function()
     t.no(cfg.dirty)
     t.eq(s.data.enabled, false)
 end)
+
+t.test("config: test parts default off except step 3, test characters is a list of GUIDs", function()
+    local cfg = config.new(store(nil))
+    t.eq(cfg:get("part_link"), true)
+    for _, k in ipairs({ "part_probe", "part_auto_accept", "part_relink", "part_follow_story" }) do
+        t.eq(cfg:get(k), false, k)
+    end
+    t.same(cfg:get("test_characters"), {})
+    t.ok(cfg:set("test_characters", { "0a1b2c3d-0001-0002-0304-05060708090a" }))
+    t.no(cfg:set("test_characters", { "not-a-guid" }))
+    t.no(cfg:set("test_characters", { a = "0a1b2c3d-0001-0002-0304-05060708090a" }))
+    t.no(cfg:set("test_characters", "0a1b2c3d-0001-0002-0304-05060708090a"))
+    local four = {}
+    for i = 1, 4 do four[i] = string.format("%08x-0000-0000-0000-000000000000", i) end
+    t.no(cfg:set("test_characters", four))
+    local loaded = config.new(store({ test_characters = { "zz" } }))
+    t.same(loaded:get("test_characters"), {})
+    t.eq(#loaded.warnings, 1)
+end)

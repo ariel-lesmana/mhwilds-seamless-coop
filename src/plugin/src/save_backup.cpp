@@ -1,6 +1,8 @@
 #include "save_backup.hpp"
 
 #include <algorithm>
+#include <fstream>
+#include <iterator>
 #include <regex>
 #include <system_error>
 #include <vector>
@@ -42,6 +44,16 @@ bool is_stamp(std::string_view name) {
         }
     }
     return true;
+}
+
+bool same_content(const fs::path& a, const fs::path& b) {
+    std::ifstream fa{a, std::ios::binary};
+    std::ifstream fb{b, std::ios::binary};
+    if (!fa || !fb) {
+        return false;
+    }
+    return std::equal(std::istreambuf_iterator<char>{fa}, std::istreambuf_iterator<char>{},
+                      std::istreambuf_iterator<char>{fb}, std::istreambuf_iterator<char>{});
 }
 
 static bool is_within(const fs::path& child, const fs::path& parent) {
@@ -96,13 +108,23 @@ BackupResult backup_saves(const fs::path& source, const fs::path& backups_root, 
                 ++r.files;
                 r.bytes += entry.file_size(ec);
             }
+            if (!ec) {
+                if (!same_content(entry.path(), dest / rel)) {
+                    r.message = "copy differs from the save: " + rel.generic_string();
+                    break;
+                }
+                ++r.verified;
+            }
         }
         if (ec) {
             break;
         }
     }
-    if (ec) {
-        r.message = "copy failed: " + ec.message();
+    if (ec || !r.message.empty()) {
+        if (r.message.empty()) {
+            r.message = "copy failed: " + ec.message();
+        }
+        r.verified = 0;
         std::error_code ignore;
         fs::remove_all(dest, ignore);
         return r;

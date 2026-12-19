@@ -40,17 +40,50 @@ function M.object(type_name, methods, fields)
     return { type_name = type_name, methods = methods or {}, fields = fields or {} }
 end
 
--- sdk fake built from a type table: types[name] = { methods = { [sig] = fn(obj, ...) }, fields = { [name] = value } }
+-- A parameter type stand-in for method handles: kind "prim", "enum", "obj" or "vt" (value type).
+function M.ptype(name, kind)
+    local t = {}
+    function t.get_full_name() return name end
+    function t.get_parent_type()
+        if kind == "enum" then return M.ptype("System.Enum", "obj") end
+        return M.ptype(kind == "vt" and "System.ValueType" or "System.Object", "obj")
+    end
+    function t.is_value_type() return kind == "vt" or kind == "enum" or kind == "prim" end
+    function t.get_field(_, fname)
+        if kind == "enum" and fname == "value__" then return { get_type = function() return M.ptype("System.Int32", "prim") end } end
+        return nil
+    end
+    return t
+end
+
+-- sdk fake built from a type table: types[name] = { methods = { [sig] = fn(obj, ...) or { fn, params, static } },
+-- fields = { [name] = value } }. sdk.hook records pre-hooks by method name; sdk.fire(name, args) calls them.
 function M.sdk(types, singletons)
-    local sdk = {}
+    local sdk = { hooks = {}, PreHookResult = { CALL_ORIGINAL = 1, SKIP_ORIGINAL = 2 } }
+    function sdk.hook(m, pre, post)
+        sdk.hooks[m:get_name()] = { pre = pre, post = post }
+    end
+    function sdk.fire(name, args)
+        local h = assert(sdk.hooks[name], "no hook on " .. name)
+        return h.pre(args)
+    end
+    function sdk.to_managed_object(p) return p end
+    function sdk.to_int64(p) return p end
     function sdk.find_type_definition(name)
         local t = types[name]
         if not t then return nil end
         local td = { name = name }
         function td:get_method(sig)
-            local fn = t.methods and t.methods[sig]
-            if not fn then return nil end
-            return { call = function(_, obj, ...) return fn(obj, ...) end }
+            local spec = t.methods and t.methods[sig]
+            if not spec then return nil end
+            if type(spec) == "function" then spec = { fn = spec } end
+            local mname = sig:match("^([^(]+)")
+            return {
+                call = function(_, obj, ...) return spec.fn(obj, ...) end,
+                get_name = function() return mname end,
+                get_param_types = function() return spec.params or {} end,
+                is_static = function() return spec.static == true end,
+            }
         end
         function td:get_field(fname)
             if not t.fields or t.fields[fname] == nil then return nil end
@@ -78,7 +111,16 @@ function M.imgui(press)
     g.tree_pop = function() rec("tree_pop") end
     g.text = function(s) rec("text", s) end
     g.text_colored = function(s, c) rec("text_colored", s, c) end
-    g.checkbox = function(label, v) rec("checkbox", label, v) return false, v end
+    g.toggle = {} -- checkboxes listed here (label -> new value) report one change
+    g.checkbox = function(label, v)
+        rec("checkbox", label, v)
+        if g.toggle[label] ~= nil then
+            local nv = g.toggle[label]
+            g.toggle[label] = nil
+            return true, nv
+        end
+        return false, v
+    end
     g.button = function(label)
         rec("button", label)
         if g.press[label] then
@@ -130,7 +172,8 @@ end
 -- { valid, self, hunter (guid), name, platform, index, progress, sync }.
 function M.game(opts)
     opts = opts or {}
-    local g = { members = opts.members or {}, progress = opts.progress or 250, link_value = 3 }
+    local g = { members = opts.members or {}, progress = opts.progress or 250, link_value = 3, talking = false,
+                cutscene = false }
     local list = { fields = {} }
     list.fields._ListInfo = { get_elements = function() return g.members end }
     local uim, nm, mm = { name = "uim" }, { name = "nm" }, { name = "mm" }
@@ -158,10 +201,26 @@ function M.game(opts)
             ["get_MemberIndex()"] = getter("index"),
             ["get_MemberListProgressId()"] = getter("progress"),
             ["get_IsPartySync()"] = getter("sync"),
+            ["get_PlName()"] = getter("pl_name"),
+        } },
+        ["app.DialogueManager"] = { methods = { ["get_IsTalking()"] = function() return g.talking end } },
+        ["app.DemoMediator"] = { methods = { ["isExistRequestPlaying()"] = function() return g.cutscene end } },
+        ["app.Net_Party"] = { methods = {
+            addQuestInviteNotify = { fn = function() end,
+                params = { M.ptype("app.Net_UserInfo", "obj"), M.ptype("app.MissionIDList.ID", "enum") } },
+            leaveLinkPartySync = { fn = function() end,
+                params = { M.ptype("System.Boolean", "prim"), M.ptype("app.Net_Party.PARTY_SYNC_OPTION", "enum") } },
+        } },
+        ["app.Net_Party.PARTY_SYNC_OPTION"] = { fields = { LEAVE_StoryEvent = 1 } },
+        ["app.MissionController"] = { methods = {
+            setClearObjective = { fn = function() end, params = { M.ptype("app.MissionIDList.ID", "enum"),
+                M.ptype("System.Int32", "prim"), M.ptype("System.Boolean", "prim") } },
+            setMissionClear = { fn = function() end },
         } },
     }
     for _, name in ipairs(opts.remove_types or {}) do g.types[name] = nil end
-    g.singletons = { ["app.MissionManager"] = mm, ["app.NetworkManager"] = nm }
+    g.singletons = { ["app.MissionManager"] = mm, ["app.NetworkManager"] = nm, ["app.DialogueManager"] = {},
+                     ["app.DemoMediator"] = {} }
     g.sdk = M.sdk(g.types, g.singletons)
     return g
 end
@@ -190,7 +249,8 @@ function M.net(opts)
     n.local_id = function() return "76561198000000099" end
     n.status = function()
         return { steam = true, relay = 100, sent = #n.sent, received = 0, dropped_not_allowed = 0, dropped_size = 0,
-                 dropped_rate = 0, backup = { state = "done", message = "ok", files = 2, folder = "20261021-100000" } }
+                 dropped_rate = 0, backup = opts.backup or { state = "done", message = "ok", files = 2, verified = 2,
+                                                             folder = "20261021-100000" } }
     end
     return n
 end

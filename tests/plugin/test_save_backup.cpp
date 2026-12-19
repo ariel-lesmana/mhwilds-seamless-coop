@@ -69,6 +69,7 @@ TEST_CASE("backup copies the save folder recursively without touching it") {
     REQUIRE(r.ok);
     CHECK(r.files == 2);
     CHECK(r.bytes == 10);
+    CHECK(r.verified == 2);
     CHECK(read(root / "20261021-101500" / "win64_save" / "data000.bin") == "slot0");
     CHECK(read(saves / "win64_save" / "data001.bin") == "slot1");
 }
@@ -96,4 +97,16 @@ TEST_CASE("backup refuses bad inputs") {
     CHECK_FALSE(backup_saves(tmp.path / "remote", tmp.path / "remote" / "inside", "20261021-100000", 5).ok);
     REQUIRE(backup_saves(tmp.path / "remote", tmp.path / "b", "20261021-100000", 5).ok);
     CHECK_FALSE(backup_saves(tmp.path / "remote", tmp.path / "b", "20261021-100000", 5).ok); // already exists
+}
+
+TEST_CASE("same_content compares bytes and fails on missing files") {
+    TempDir tmp;
+    write(tmp.path / "a.bin", "save");
+    write(tmp.path / "b.bin", "save");
+    write(tmp.path / "c.bin", "savf");
+    write(tmp.path / "d.bin", "sav");
+    CHECK(same_content(tmp.path / "a.bin", tmp.path / "b.bin"));
+    CHECK_FALSE(same_content(tmp.path / "a.bin", tmp.path / "c.bin"));
+    CHECK_FALSE(same_content(tmp.path / "a.bin", tmp.path / "d.bin"));
+    CHECK_FALSE(same_content(tmp.path / "a.bin", tmp.path / "missing.bin"));
 }

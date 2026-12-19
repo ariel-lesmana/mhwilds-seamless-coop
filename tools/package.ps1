@@ -3,6 +3,7 @@
   Packages the mod for release: <OutDir>\seamless-coop-<version>.zip with the layout
     reframework\autorun\seamless_coop.lua
     reframework\autorun\seamless_coop\**
+    reframework\autorun\seamless_coop_probe.lua   (research probe, off until switched on in the panel)
     reframework\plugins\seamless_net.dll
     README.txt, LICENSE.txt
   (tools/install-mod.ps1 installs it with REFramework; extracting it into the game folder by hand also works).
@@ -34,6 +35,7 @@ $plugins = Join-Path $stage 'reframework\plugins'
 New-Item -ItemType Directory -Force -Path $autorun, $plugins | Out-Null
 Copy-Item (Join-Path $repo 'src\lua\seamless_coop.lua') $autorun
 Copy-Item (Join-Path $repo 'src\lua\seamless_coop') $autorun -Recurse
+Copy-Item (Join-Path $repo 're\probes\seamless_probe.lua') (Join-Path $autorun 'seamless_coop_probe.lua')
 Copy-Item $dll $plugins
 Copy-Item (Join-Path $repo 'LICENSE') (Join-Path $stage 'LICENSE.txt')
 $commit = (& git -C $repo rev-parse --short HEAD 2>$null)
@@ -47,7 +49,9 @@ $commit = (& git -C $repo rev-parse --short HEAD 2>$null)
     'Uninstall: remove-mod.ps1 from the same Release. Settings, logs and save backups are in'
     'reframework\data\seamless_coop\.'
     ''
-    'This build has no gameplay features yet: it shows party/mod status, makes save backups and tests the side channel.'
+    'Test build: Insert > Script Generated UI > Seamless Co-op > Test parts has one switch per step (3 to 7).'
+    'Steps 5 to 7 only watch and log what they would do; nothing in this build changes the game or your saves.'
+    'After a test: collect-logs.ps1 from the same Release (before remove-mod.ps1), then send the zip from the Desktop.'
 ) | Set-Content (Join-Path $stage 'README.txt') -Encoding ASCII
 
 if ($StageOnly) { return $stage }
