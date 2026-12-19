@@ -10,9 +10,11 @@ Play Monster Hunter Wilds' **main story together from the first step of every st
 fight small monsters and watch story cutscenes as one party, instead of soloing to each quest's cutscene and regrouping
 through SOS.
 
-> **Status: early development (Phase 2 of 8).** Nothing here is playable yet. The groundwork is done: the in-game
-> panel, build checks, save backups at launch, and a private Steam side channel through which modded party members
-> recognise each other. The story features come next. Inspired by
+> **Status: test build 0.2.0-test1.** Not playable as co-op yet. The groundwork is done: the in-game panel, build
+> checks, save backups at launch (read back and compared), and a private Steam side channel through which modded party
+> members recognise each other. Steps 5 to 7 (join the leader's hunt, stay linked, follow the story) only watch and log
+> what they would do until a test log shows the game calls they need: see
+> [docs/testing/m2-test-build.md](docs/testing/m2-test-build.md). Inspired by
 > [Elden Ring Seamless Co-op](https://www.nexusmods.com/eldenring/mods/510) and
 > [MHW Seamless Co-op](https://www.nexusmods.com/monsterhunterworld/mods/8805).
 
