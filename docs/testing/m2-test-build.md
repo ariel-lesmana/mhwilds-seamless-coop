@@ -1,4 +1,4 @@
-# M2 test build (0.2.0-test1): what each part assumes and which log line decides it
+# M2 test build (0.2.0-test2): what each part assumes and which log line decides it
 
 Steps 3 to 7 of the plan, each a switch in the panel (Insert > Script Generated UI > Seamless Co-op > Test parts)
 with its own log prefix in `reframework/data/seamless_coop/logs/session-N.log`. Code: `src/lua/seamless_coop/features/`.
@@ -14,6 +14,7 @@ Steam friends in game, `net/discovery.lua`).
 | Step | Switch, default | Written | Assumes | Supported by | Proves it | Kills it |
 |---|---|---|---|---|---|---|
 | 3 Find modded friends | `part_link`, on | Fully | The member's `OnlineId` equals their Steam display name (else the one-left-over pairing, two players only) | game-model §4.1 (R5); selftest Steam self-loop reached "compatible" on one PC | `link: N of N Link Party member(s) modded and compatible` on every PC; `party: ... N matched by name` | `0 matched by name` with 3 or 4 players; peers stuck `pending` |
+| 4 List the game calls (signatures) | `part_signatures`, **on** | Fully | REFramework's type database lists the methods of `app.Net_Party`, `app.NetworkRequestManager`, `app.MissionController`, `app.cStoryFsmController`, `app.Net_UserInfo` at the title screen | REFramework docs (RETypeDefinition, REMethodDefinition) and its bindings at the pinned commit 726412d: `get_methods`, `get_param_types`, `get_param_names`, `get_return_type`, `is_static`, `get_fields` | `signatures: 5 of 5 types read, N methods, M types they use, in logs/signatures.log`; the file lists e.g. `app.Net_Party.joinPartySync(...)` with parameter names | `not found` types, or methods listed without parameter names |
 | 4 Research probe + collect logs | `part_probe`, off | Fully | Probe 0.1.4 hooks still resolve on build 26623353; `sdk.to_valuetype(ptr, "System.Guid")` reads a Guid argument | Probe 0.1.3 ran on 24705561 (run 1, 358 hooks) | Trace `start` record with `hooks_ok` near 358, `hook_failed` short; `<Guid:m1.hunter>`-style labels | Many `hook_failed`, or every Guid logged as `<Guid>` (labels unreadable, values still never written) |
 | 5 Join the leader's hunt | `part_auto_accept`, off | Watch + decide; **accept locked** | The game calls `Net_Party.addQuestInviteNotify(Net_UserInfo, ...)` on a friend's PC when the leader's hunt invite arrives | game-model §3 "Quest invites" (method listed, never seen firing: run 1 was solo) | `auto_accept: invite from peer ...NNNN for mission M: would accept now` on each friend's PC when the leader's hunt opens | No such line while the probe shows another `Net_Party` method firing at that moment |
 | 6 Stay linked | `part_relink`, off | Watch + decide; **re-link locked** | Starting a story mission makes the game call `Net_Party.leaveLinkPartySync(bool, PARTY_SYNC_OPTION.LEAVE_StoryEvent)` | design f1 §1, game-model §3 (enum listed); E1 never run | `relink: the game left Environment Link (option N): would re-link now` when the leader starts the mission | No line while the link visibly drops; or the option is never `LEAVE_StoryEvent` |
@@ -32,7 +33,11 @@ Steam friends in game, `net/discovery.lua`).
 7. P1 watch: if the story point ever goes down while step 7 is on, it stops for the session and drops its queue.
    There is no rollback code at all.
 
-## What unlocks each act (all from tomorrow's rung 4 logs, both PCs)
+## What unlocks each act
+
+`logs/signatures.log` (written at the title screen, one PC is enough) gives each call's full parameter list with
+names and the values of the enums it takes. Rung 4's probe trace then gives what only play shows: which call fires at
+which moment, and which party member each Guid argument is.
 
 | Act | Log that unlocks it |
 |---|---|
