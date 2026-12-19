@@ -19,6 +19,10 @@ Copy-Item "$env:WINDIR\System32\PING.EXE" (Join-Path $game 'MonsterHunterWilds.e
 $install = Join-Path $PSScriptRoot 'install-mod.ps1'
 $remove = Join-Path $PSScriptRoot 'remove-mod.ps1'
 
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$z = [IO.Compression.ZipFile]::OpenRead($ModZip)
+try { $z.Entries | Select-Object -First 6 | ForEach-Object { Write-Host "zip entry: $($_.FullName)" } } finally { $z.Dispose() }
+
 function Run([string]$Script, [string[]]$Extra) {
     & powershell -NoProfile -ExecutionPolicy Bypass -File $Script -GameDir $game -SteamDir $steam -BackupRoot $bk @Extra |
         ForEach-Object { Write-Host "    $_" }

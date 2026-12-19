@@ -112,7 +112,8 @@ try {
     $modFiles = @($z.Entries | Where-Object { $_.FullName -like 'reframework/*' -and $_.Name })
     $bad = @($z.Entries | Where-Object { $_.FullName -match '\.\.|^/|:' })
 } finally { $z.Dispose() }
-if ($bad.Count -gt 0 -or $modFiles.Count -eq 0) { Stop-Here 'The mod zip does not look right (no reframework\ files, or odd paths).' }
+if ($bad.Count -gt 0) { Stop-Here "The mod zip has an odd path: $($bad[0].FullName)" }
+if ($modFiles.Count -eq 0) { Stop-Here 'The mod zip has no reframework\ files.' }
 
 if ($DryRun) {
     Remove-Item -LiteralPath $script:tmp -Recurse -Force
