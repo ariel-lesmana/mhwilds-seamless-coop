@@ -69,3 +69,4 @@ try {
 
 Remove-Item -LiteralPath $root -Recurse -Force
 Write-Host 'All install/remove checks passed.' -ForegroundColor Green
+exit 0  # the last child run's deliberate exit 2 would otherwise become this step's result
