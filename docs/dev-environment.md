@@ -41,8 +41,10 @@ Steam build, add that build to `M.verified_builds` in `version.lua` and release.
 - `install-mod.ps1`: stops if the game runs, copies the saves to `Documents\MHWilds-save-<date>` and checks the copy,
   downloads and checks REFramework, then installs `dinput8.dll` and the zip's `reframework\` files. `-DryRun` changes
   nothing in the game folder.
-- `remove-mod.ps1`: moves everything REFramework and the mod put in the game folder to
-  `Documents\MHWilds-mod-removed-<date>`. Run it before normal online play.
+- `remove-mod.ps1`: moves `dinput8.dll`, `reframework\` and every file REFramework writes next to the game (`_storage_\`,
+  its logs, configs and file lists) to `Documents\MHWilds-mod-removed-<date>`, then compares the game folder's top level
+  with `game-folder-before.txt`, which `install-mod.ps1` saved beside the save copy, and names anything else (exit 3).
+  Run it before normal online play.
 - In game: Insert > Script Generated UI > **Seamless Co-op**: kill switch (Ctrl+F12), game build and verification,
   versions, side channel, save backup status, Link Party members with mod status and RTT, diagnostics.
 - Mod data: `reframework\data\seamless_coop\`: `config.json`, `logs\session-1..5.log`, `save_backups\<UTC stamp>\`

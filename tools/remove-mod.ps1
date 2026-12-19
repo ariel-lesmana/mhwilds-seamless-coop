@@ -1,12 +1,16 @@
 <#
 .SYNOPSIS
-  Takes REFramework and the Seamless Co-op mod out of Monster Hunter Wilds again, so the game folder is as before
-  install-mod.ps1. Stops if the game is running.
-  Moves dinput8.dll, the reframework folder and REFramework's own files (re2_framework_log*.txt, re2_fw_config.txt,
-  reframework_crash*.dmp) to Documents\MHWilds-mod-removed-<date>, then checks that none is left in the game folder.
-  The mod's own save backups (reframework\data\seamless_coop) are kept there too. Saves are never touched.
+  Takes REFramework and the Seamless Co-op mod out of Monster Hunter Wilds again. Stops if the game is running.
+  Moves to Documents\MHWilds-mod-removed-<date>: dinput8.dll, the reframework folder (with the mod's own save backups
+  in reframework\data\seamless_coop) and everything REFramework writes next to the game: _storage_\ (its copies of the
+  game's DLLs), re2_framework_log*.txt, re2_fw_config.txt, ref_ui.ini, ref_dropdown_status.ini,
+  reframework_accessed_files.txt, reframework_loose_files.txt, reframework_faulty_files.txt, reframework_crash*.dmp.
+  Then compares the game folder's top level with game-folder-before.txt, the list install-mod.ps1 saved in the newest
+  Documents\MHWilds-save-<date>, and names anything that differs. It moves nothing it does not know: what it names
+  stays where it is. Saves are never touched.
     powershell -NoProfile -ExecutionPolicy Bypass -File remove-mod.ps1 [-DryRun]
-  -DryRun only lists what would be moved. Exit codes: 0 done (or nothing to remove), 2 stopped.
+  -DryRun only lists what would be moved. Exit codes: 0 done and the game folder matches the list (or no list was
+  found), 2 stopped, 3 done but the game folder differs from the list (the differences are named).
   Windows PowerShell 5.1, ASCII only.
 #>
 param([string]$GameDir, [string]$SteamDir, [string]$BackupRoot, [switch]$DryRun)
@@ -36,25 +40,57 @@ if (-not $GameDir -or -not (Test-Path -LiteralPath (Join-Path $GameDir 'MonsterH
 }
 Write-Host "Game folder: $GameDir"
 
+# REFramework's file names: src/REFramework.cpp, src/mods/LooseFileLoader.cpp, src/mods/FaultyFileDetector.cpp,
+# src/ExceptionHandler.cpp at the pinned commit (see install-mod.ps1).
 function Get-ModItems {
     @(Get-ChildItem -LiteralPath $GameDir -Force | Where-Object {
-        $_.Name -eq 'dinput8.dll' -or $_.Name -eq 'reframework' -or $_.Name -like 're2_framework_log*.txt' -or
-        $_.Name -eq 're2_fw_config.txt' -or $_.Name -like 'reframework_crash*.dmp' })
+        $_.Name -in @('dinput8.dll', 'reframework', '_storage_', 're2_fw_config.txt', 'ref_ui.ini', 'ref_dropdown_status.ini') -or
+        $_.Name -like 're2_framework_log*.txt' -or $_.Name -like 'reframework_*_files.txt' -or $_.Name -like 'reframework_crash*.dmp' })
 }
-$items = Get-ModItems
-if ($items.Count -eq 0) { Write-Host 'Nothing to remove: no REFramework or mod files in the game folder.' -ForegroundColor Green; exit 0 }
-$items | ForEach-Object { Write-Host "  $($_.Name)" }
-if ($DryRun) { Write-Host 'Dry run: nothing moved.'; exit 0 }
+# Same as in install-mod.ps1: change both together.
+function Get-TopLevel([string]$Dir) {
+    $n = @(Get-ChildItem -LiteralPath $Dir -Force | ForEach-Object { $_.Name })
+    if (Test-Path -LiteralPath (Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'REFramework\MonsterHunterWilds')) {
+        $n += '%APPDATA%\REFramework\MonsterHunterWilds'
+    }
+    $n | Sort-Object
+}
 
 if (-not $BackupRoot) { $BackupRoot = [Environment]::GetFolderPath('MyDocuments') }
-$dest = Join-Path $BackupRoot ('MHWilds-mod-removed-' + (Get-Date -Format 'yyyy-MM-dd-HHmmss'))
-New-Item -ItemType Directory -Force -Path $dest | Out-Null
-# Copy, then delete: Move-Item cannot move a folder to another drive (the game is often on a library drive).
-foreach ($i in $items) {
-    Copy-Item -LiteralPath $i.FullName -Destination $dest -Recurse -Force
-    Remove-Item -LiteralPath $i.FullName -Recurse -Force
+$items = Get-ModItems
+if ($items.Count -eq 0) { Write-Host 'No REFramework or mod files in the game folder.' -ForegroundColor Green }
+else {
+    $items | ForEach-Object { Write-Host "  $($_.Name)" }
+    if ($DryRun) { Write-Host 'Dry run: nothing moved.'; exit 0 }
+    $dest = Join-Path $BackupRoot ('MHWilds-mod-removed-' + (Get-Date -Format 'yyyy-MM-dd-HHmmss'))
+    New-Item -ItemType Directory -Force -Path $dest | Out-Null
+    # Copy, then delete: Move-Item cannot move a folder to another drive (the game is often on a library drive).
+    foreach ($i in $items) {
+        Copy-Item -LiteralPath $i.FullName -Destination $dest -Recurse -Force
+        Remove-Item -LiteralPath $i.FullName -Recurse -Force
+    }
+    $left = Get-ModItems
+    if ($left.Count -gt 0) { Stop-Here ('Still in the game folder: ' + (($left | ForEach-Object { $_.Name }) -join ', ')) }
+    Write-Host "Removed $($items.Count) items; they are in $dest" -ForegroundColor Green
 }
-$left = Get-ModItems
-if ($left.Count -gt 0) { Stop-Here ('Still in the game folder: ' + (($left | ForEach-Object { $_.Name }) -join ', ')) }
-Write-Host "Removed. The game folder is as before; the removed files are in $dest" -ForegroundColor Green
-exit 0
+if ($DryRun) { exit 0 }
+
+$list = Get-ChildItem -LiteralPath $BackupRoot -Directory -Filter 'MHWilds-save-*' -ErrorAction SilentlyContinue |
+    Sort-Object Name | ForEach-Object { Join-Path $_.FullName 'game-folder-before.txt' } |
+    Where-Object { Test-Path -LiteralPath $_ } | Select-Object -Last 1
+if (-not $list) {
+    Write-Host 'No game-folder-before.txt from install-mod.ps1 found, so the rest of the game folder was not compared.' -ForegroundColor Yellow
+    exit 0
+}
+$before = @(Get-Content -LiteralPath $list -Encoding UTF8 | Where-Object { $_ })
+$now = @(Get-TopLevel $GameDir)
+$extra = @($now | Where-Object { $before -notcontains $_ })
+$gone = @($before | Where-Object { $now -notcontains $_ })
+if ($extra.Count -eq 0 -and $gone.Count -eq 0) {
+    Write-Host "The game folder's top level matches the list from before the install ($list)." -ForegroundColor Green
+    exit 0
+}
+if ($extra.Count) { Write-Host ('Not there before the install, left in place: ' + ($extra -join ', ')) -ForegroundColor Yellow }
+if ($gone.Count) { Write-Host ('There before the install, gone now: ' + ($gone -join ', ')) -ForegroundColor Yellow }
+Write-Host "The game folder differs from the list from before the install ($list)." -ForegroundColor Yellow
+exit 3

@@ -3,13 +3,14 @@
   Installs REFramework and the Seamless Co-op zip into Monster Hunter Wilds.
   1. Stops if the game is running.
   2. Copies the save folder (Steam\userdata\<account>\2246340\remote) to Documents\MHWilds-save-<date> and checks the
-     copy file by file. Any difference: stops, nothing installed.
+     copy file by file. Any difference: stops, nothing installed. Saves the game folder's top-level names there as
+     game-folder-before.txt, which remove-mod.ps1 compares the folder with.
   3. Downloads REFramework.zip (pinned nightly, SHA-256 checked) and puts only its dinput8.dll in the game folder, as
      its release notes say for non-VR players. Then extracts the reframework\ part of the mod zip into the game folder.
   Run it from the folder that holds this script and seamless-coop-<version>.zip:
     powershell -NoProfile -ExecutionPolicy Bypass -File install-mod.ps1 [-DryRun]
   -DryRun does steps 1 and 2 and every check of step 3, but changes nothing in the game folder.
-  Remove everything again with remove-mod.ps1. Exit codes: 0 done, 2 stopped.
+  Take it out again with remove-mod.ps1. Exit codes: 0 done, 2 stopped.
   Windows PowerShell 5.1, ASCII only.
 #>
 param([string]$GameDir, [string]$SteamDir, [string]$BackupRoot, [string]$ModZip, [switch]$DryRun)
@@ -32,6 +33,16 @@ function Stop-Here([string]$Why) {
     exit 2
 }
 trap { Stop-Here ('Unexpected error: ' + $_.Exception.Message) }
+
+# The game folder's top-level names, plus REFramework's AppData folder (it writes there when the game folder is not
+# writable). remove-mod.ps1 has the same function: change both together.
+function Get-TopLevel([string]$Dir) {
+    $n = @(Get-ChildItem -LiteralPath $Dir -Force | ForEach-Object { $_.Name })
+    if (Test-Path -LiteralPath (Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'REFramework\MonsterHunterWilds')) {
+        $n += '%APPDATA%\REFramework\MonsterHunterWilds'
+    }
+    $n | Sort-Object
+}
 
 function Get-Sha([string]$Path) {
     $sha = [Security.Cryptography.SHA256]::Create()
@@ -90,6 +101,8 @@ foreach ($src in $saves) {
     }
     Write-Host "Saves copied and checked: $($files.Count) files in $to" -ForegroundColor Green
 }
+Set-Content -LiteralPath (Join-Path $dest 'game-folder-before.txt') -Encoding UTF8 -Value @(Get-TopLevel $GameDir)
+Write-Host "Game folder's top level listed in $(Join-Path $dest 'game-folder-before.txt')"
 
 # 3. REFramework: download, check, take dinput8.dll only. Mod zip: only reframework\ files go into the game folder.
 $script:tmp = Join-Path $env:TEMP ('seamless-coop-' + [guid]::NewGuid().ToString('N'))

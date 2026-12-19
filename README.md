@@ -43,7 +43,9 @@ powershell -ExecutionPolicy Bypass -File install-mod.ps1
 ```
 
 It copies your saves to `Documents\MHWilds-save-<date>` and checks the copy, then installs the pinned REFramework
-(SHA-256 checked) and the mod. `remove-mod.ps1` takes both out again: run it before normal online play.
+(SHA-256 checked) and the mod. `remove-mod.ps1` takes both out again, with every file REFramework writes next to the
+game, then compares the game folder with the list the install saved and names anything else: run it before normal
+online play.
 Today's release is made for game Ver.1.43 (Steam build 26623353) with REFramework nightly-01476.
 
 ## Building from source
