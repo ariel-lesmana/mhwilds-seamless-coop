@@ -41,6 +41,10 @@ jobs:
         shell: powershell
         run: ./tools/test-install-scripts.ps1 -ModZip (Get-Item dist/seamless-coop-*.zip).FullName
 
+      - name: Test collect-logs on a fake game folder (Windows PowerShell 5.1)
+        shell: powershell
+        run: ./tools/test-collect-logs.ps1
+
       - name: Upload the build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -49,6 +53,7 @@ jobs:
             dist/seamless-coop-*.zip
             tools/install-mod.ps1
             tools/remove-mod.ps1
+            tools/collect-logs.ps1
             build/release/src/plugin/seamless_net.pdb
           if-no-files-found: error
 
@@ -70,18 +75,22 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           cat > notes.md <<'EOF'
-          Development build. **Not playable as co-op yet**: it shows the in-game panel (Insert), backs up saves at
-          every game start and links modded friends over Steam. No gameplay changes.
+          **Test build for the steps 2 to 7 test.** Not playable as co-op yet: steps 5 to 7 only watch and log what
+          they would do (join the leader's hunt, stay linked, follow the leader's story). Their acts are switched
+          off until this test's logs show the game calls they need. Nothing in it changes the game or your saves.
 
+          - In game: Insert > Script Generated UI > Seamless Co-op > Test parts: one switch per step.
           - Needs REFramework nightly-01476; `install-mod.ps1` downloads it from praydog/REFramework-nightly and checks
-            its SHA-256.
-          - Made for Monster Hunter Wilds Ver.1.43 (Steam build 26623353). The in-game check of that build is still to do.
-          - Install: put the zip and both scripts in one folder, quit the game, then in PowerShell
+            its SHA-256. Made for Monster Hunter Wilds Ver.1.43 (Steam build 26623353).
+          - Install: put the zip and the three scripts in one folder, quit the game, then in PowerShell
             `powershell -ExecutionPolicy Bypass -File install-mod.ps1`. It copies your saves to a dated folder in
-            Documents and checks the copy first. Remove: `remove-mod.ps1` the same way.
-          - Private Link Party of friends who each own the game only. Read the Risk statement in the README first.
+            Documents and checks the copy first.
+          - After a test: `collect-logs.ps1` the same way (zip on the Desktop, names and Steam IDs taken out), then
+            `remove-mod.ps1` before normal online play.
+          - Private Link Party of friends who each own the game, on test characters only. Read the Risk statement
+            in the README first.
 
           Based on [Hunterjet/mhwilds-seamless-coop](https://github.com/Hunterjet/mhwilds-seamless-coop) (MIT).
           EOF
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --title "Seamless Co-op $TAG" \
-            --notes-file notes.md out/dist/seamless-coop-*.zip out/tools/install-mod.ps1 out/tools/remove-mod.ps1
+            --notes-file notes.md out/dist/seamless-coop-*.zip out/tools/install-mod.ps1 out/tools/remove-mod.ps1 out/tools/collect-logs.ps1

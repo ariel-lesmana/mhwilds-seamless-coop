@@ -1,15 +1,20 @@
--- Seamless Co-op for Monster Hunter Wilds — read-only research probe.
+-- Seamless Co-op for Monster Hunter Wilds: read-only research probe.
 --
 -- Records calls to selected game methods and changes in key game state to
 --   reframework/data/seamless_coop/traces/trace-<utc date>-<utc time>.jsonl
 -- It never changes game state: every hook lets the original method run unchanged (CALL_ORIGINAL), and the state
--- snapshots only call getters / read fields. Arguments are logged as numbers, enum values or type names only — never
--- strings, GUIDs or player identifiers.
+-- snapshots only call getters / read fields. Arguments are logged as numbers, enum values or type names only, never
+-- strings or player identifiers. A System.Guid argument is logged only as its role in the Link Party, e.g.
+-- "<Guid:m1.hunter>" (member 1's hunter ID), "<Guid:self.user>", "<Guid:other>" or "<Guid:zero>": never its value.
 --
+-- Off until switched on: the mod's panel (Seamless Co-op > Test parts > Step 4) or "part_probe": true in
+-- reframework/data/seamless_coop/config.json. Nothing is hooked or written while it has never been on; switched off
+-- again, it stops writing (hooks stay until the game restarts, and let every call through unchanged).
 -- REFramework menu (Insert key) > "Seamless Co-op probe": status, pause, marks. F8 adds a mark at any time.
--- Part of https://github.com/Hunterjet/mhwilds-seamless-coop (MIT). Research tool, not the mod itself.
+-- https://github.com/ariel-lesmana/mhwilds-seamless-coop, based on github.com/Hunterjet/mhwilds-seamless-coop (MIT).
+-- Research tool, shipped beside the mod in the test build as reframework/autorun/seamless_coop_probe.lua.
 
-local VERSION = "0.1.3"
+local VERSION = "0.1.4"
 
 local CFG = {
     snapshot_interval = 1.0, -- seconds between state checks (a line is written only when something changed)
@@ -26,7 +31,7 @@ local CFG = {
 -- Method selection per type:
 --   methods  = exact names (all overloads), always hooked
 --   patterns = Lua patterns on the method name (vetoed by GETTERS and `exclude`)
---   census   = exact names whose calls are only counted per (session type, packet type) — for very frequent methods
+--   census   = exact names whose calls are only counted per (session type, packet type), for very frequent methods
 local GETTERS = {
     "^get", "^Get", "^is", "^Is", "^check", "^Check", "^can", "^has", "^update", "^Update", "^lateUpdate",
     "^onUpdate", "^ToString", "^Equals", "^GetHashCode", "^Finalize", "^%.c?ctor", "^op_", "^add_", "^remove_",
@@ -108,6 +113,7 @@ local state = {
     hooks_ok = 0, hooks_failed = 0, failed = {}, missing = {}, handles = {},
     census = {}, last_snapshot_str = nil, marks = 0, mark_label = "", key_down = false,
     next_snapshot = 0, next_census = 0, next_flush = 0, errors = 0, last_error = nil,
+    on = false, started = false, roles = {},
 }
 
 local function rel() return math.floor((os.clock() - state.t0) * 1000 + 0.5) / 1000 end
@@ -213,8 +219,26 @@ local function as_int(ptr, kind)
     return v
 end
 
+local ZERO_GUID = "00000000-0000-0000-0000-000000000000"
+
+local function guid_str(g)
+    local b = {}
+    for i = 0, 7 do b[i + 1] = g:get_field("mData4_" .. i) end
+    return string.format("%08x-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x", g:get_field("mData1"),
+        g:get_field("mData2"), g:get_field("mData3"), b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8])
+end
+
+-- A Guid argument as its role among the Link Party's hunter and user IDs (state.roles, refreshed by snapshot()).
+local function guid_role(ptr)
+    local ok, s = pcall(function() return guid_str(sdk.to_valuetype(ptr, "System.Guid")) end)
+    if not ok then return "<Guid>" end
+    if s == ZERO_GUID then return "<Guid:zero>" end
+    return "<Guid:" .. (state.roles[s] or "other") .. ">"
+end
+
 local function render_arg(ptr, kind)
     if ptr == nil then return nil end
+    if kind == "vt:Guid" then return guid_role(ptr) end
     if kind == "obj" then
         local obj = sdk.to_managed_object(ptr)
         if obj == nil then return nil end
@@ -332,6 +356,8 @@ end
 ---------------------------------------------------------------------------------------------------------------------
 -- State snapshots (getters only)
 ---------------------------------------------------------------------------------------------------------------------
+local refresh_roles
+
 local function g(obj, name, ...)
     if obj == nil then return nil end
     local ok, v = pcall(obj.call, obj, name, ...)
@@ -346,6 +372,30 @@ local function fld(obj, name)
     if not ok then return "<err>" end
     if type(v) == "userdata" then return "<obj>" end
     return v
+end
+
+-- Link Party (session type 3 = LINK) members' hunter and user IDs -> "self.hunter", "m2.user", ... (kept in memory
+-- only, to label Guid arguments). Returns how many members are in Environment Link (party sync).
+refresh_roles = function(uim)
+    local roles, synced = {}, 0
+    local okl, list = pcall(uim.call, uim, "getUserInfoList", 3)
+    local okf, arr = pcall(function() return list:get_field("_ListInfo") end)
+    if not (okl and list and okf and arr) then return nil end
+    local okn, n = pcall(arr.get_size, arr)
+    for i = 0, (okn and n or 0) - 1 do
+        local oke, ui = pcall(arr.get_element, arr, i)
+        if oke and ui and g(ui, "get_IsValid") == true then
+            local who = g(ui, "get_IsSelf") == true and "self" or ("m" .. tostring(g(ui, "get_MemberIndex")))
+            for _, id in ipairs({ "hunter", "user" }) do
+                local okg, gv = pcall(ui.call, ui, id == "hunter" and "get_HunterId" or "get_UserId")
+                local oks, str = pcall(guid_str, gv)
+                if okg and gv and oks then roles[str] = who .. "." .. id end
+            end
+            if g(ui, "get_IsPartySync") == true then synced = synced + 1 end
+        end
+    end
+    state.roles = roles
+    return synced
 end
 
 local mission_util = sdk.find_type_definition("app.MissionUtil")
@@ -428,6 +478,7 @@ local function snapshot()
             s.membersLobby = g(uim, "getMemberNum", 1)
             s.membersQuest = g(uim, "getMemberNum", 2)
             s.membersLink = g(uim, "getMemberNum", 3)
+            s.linkSynced = refresh_roles(uim)
         end
     end
     local str = encode(s)
@@ -453,12 +504,13 @@ end
 ---------------------------------------------------------------------------------------------------------------------
 -- Startup
 ---------------------------------------------------------------------------------------------------------------------
-open_trace()
-for _, t in ipairs(TARGETS) do
-    local ok, err = pcall(install_target, t)
-    if not ok then state.failed[#state.failed + 1] = t.type .. ": " .. tostring(err) end
-end
-do
+local function start()
+    state.started = true
+    open_trace()
+    for _, t in ipairs(TARGETS) do
+        local ok, err = pcall(install_target, t)
+        if not ok then state.failed[#state.failed + 1] = t.type .. ": " .. tostring(err) end
+    end
     local labels = {}
     for i, h in ipairs(state.handles) do labels[i] = h.label end
     local okg, game = pcall(function() return reframework:get_game_name() end)
@@ -470,7 +522,37 @@ do
     if state.file then state.file:flush() end
 end
 
+local function set_on(on)
+    on = on == true
+    if on == state.on then return end
+    if on and not state.started then start() end
+    state.on, state.paused = on, not on
+    emit({ t = rel(), k = on and "resumed" or "paused", utc = utc(), src = "switch" }, true)
+    if state.file then state.file:flush() end
+end
+
+-- Read by the mod's panel (features/parts.lua): its Step 4 switch calls set_on.
+seamless_coop_probe = {
+    version = VERSION,
+    set_on = set_on,
+    status = function()
+        return { on = state.on, lines = state.lines, hooks_ok = state.hooks_ok, hooks_failed = state.hooks_failed,
+                 marks = state.marks, writing = state.file ~= nil, errors = state.errors }
+    end,
+}
+
+do
+    local path = "seamless_coop/config.json"
+    local fh = io.open(path, "r")
+    if fh then
+        fh:close()
+        local ok, cfg = pcall(json.load_file, path)
+        if ok and type(cfg) == "table" and cfg.part_probe == true then set_on(true) end
+    end
+end
+
 re.on_frame(function()
+    if not state.on then return end
     local now = os.clock()
     if now >= state.next_snapshot then
         state.next_snapshot = now + CFG.snapshot_interval
@@ -497,6 +579,11 @@ end)
 re.on_draw_ui(function()
     if not imgui.tree_node("Seamless Co-op probe " .. VERSION) then return end
     imgui.text("Read-only research probe. It never changes the game.")
+    if not state.on then
+        imgui.text("Off. Switch it on in Seamless Co-op > Test parts > Step 4.")
+        imgui.tree_pop()
+        return
+    end
     imgui.text("Trace: " .. (state.path or ("NOT WRITING - " .. tostring(state.err))))
     imgui.text(string.format("Lines: %d   Hooks: %d ok, %d failed   Marks: %d   Errors: %d",
         state.lines, state.hooks_ok, state.hooks_failed, state.marks, state.errors))
@@ -529,6 +616,8 @@ re.on_draw_ui(function()
 end)
 
 re.on_script_reset(function()
+    seamless_coop_probe = nil
+    if not state.started then return end
     flush_census()
     emit({ t = rel(), k = "stop", utc = utc() }, true)
     if state.file then state.file:close() end

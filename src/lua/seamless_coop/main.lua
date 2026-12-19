@@ -17,6 +17,7 @@ local loopback = require("seamless_coop.net.loopback")
 local handshake = require("seamless_coop.net.handshake")
 local discovery = require("seamless_coop.net.discovery")
 local panel = require("seamless_coop.ui.panel")
+local parts = require("seamless_coop.features.parts")
 
 local M = {}
 
@@ -77,7 +78,7 @@ end
 function M.set_enabled(app, on)
     app.cfg:set("enabled", on)
     app.cfg:save()
-    if app.link then app.link:set_enabled(on, "kill_switch") end
+    if app.link then app.link:set_enabled(on and app.cfg:get("part_link"), "kill_switch") end
     app.log:info("seamless features %s", on and "on" or "off (kill switch)")
 end
 
@@ -132,6 +133,7 @@ function M.diagnostics(app)
                  features = app.decision.features },
         peers = peers, link_stats = app.link and app.link.stats,
         tasks = app.sched:status(),
+        parts = app.parts and app.parts.status,
         log = app.log:lines(80),
     }
 end
@@ -143,7 +145,7 @@ function M.write_diagnostics(app)
 end
 
 function M.start(env)
-    local app = { env = env, fakes = {}, members = {}, pinned = {} }
+    local app = { env = env, fakes = {}, members = {}, pinned = {}, registry = registry }
 
     local cfg = config.new(json_store(env, DATA .. "config.json"))
     if not json_store(env, DATA .. "config.json").load() then cfg:save() end
@@ -240,7 +242,10 @@ function M.start(env)
         end,
         local_state = function() return { st = "idle", story = app.story_point() } end,
     })
-    if not cfg:get("enabled") then app.link:set_enabled(false, "kill_switch") end
+    if not (cfg:get("enabled") and cfg:get("part_link")) then app.link:set_enabled(false, "kill_switch") end
+    parts.start(app, env)
+    app.actions.set_part = function(name, on) app.parts.set(name, on) end
+    app.actions.mark_test_character = function(on) return app.parts.mark_test_character(on) end
 
     if app.party then
         local last_sig, next_refresh = nil, 0

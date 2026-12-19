@@ -1,0 +1,72 @@
+-- Decisions for steps 5 and 6 (docs/design/f1-story-together.md: L3 regroup at the gate, L1 stay linked). Pure
+-- functions: features/parts.lua feeds them the party, the peers and what the game just did, and logs the answer.
+local M = {}
+
+-- Steps 5 to 7 act only when every other Link Party member is a Steam friend running a compatible build of the mod
+-- whose hunter ID the handshake proved (spec F1.3, C7). Candidates are only ever made from the player's Steam friends
+-- who are in the game (net/discovery.lua), so "compatible" here means: Steam friend, modded, same versions, identity.
+-- Returns ok, reason, number of other members.
+function M.party_check(members, peers)
+    local by_hunter = {}
+    for _, p in pairs(peers or {}) do
+        if p.expected_hunter then by_hunter[p.expected_hunter] = p end
+    end
+    local n = 0
+    for _, m in ipairs(members or {}) do
+        if not m.self then
+            n = n + 1
+            local p = m.hunter and by_hunter[m.hunter]
+            local who = "member " .. tostring(m.index or n)
+            if not p then return false, who .. " is not a Steam friend in game with the mod", n end
+            if p.state ~= "compatible" then return false, who .. " is " .. p.state, n end
+        end
+    end
+    if n == 0 then return false, "no other Link Party member", 0 end
+    return true, nil, n
+end
+
+function M.peer_by_hunter(peers, hunter)
+    if not hunter then return nil end
+    for _, p in pairs(peers or {}) do
+        if p.expected_hunter == hunter and p.state == "compatible" then return p end
+    end
+    return nil
+end
+
+-- The story point a peer last reported (heartbeat, else HELLO), or nil.
+function M.peer_story(p)
+    local s = (p.remote_state and p.remote_state.story) or (p.hello and p.hello.story)
+    if s and s >= 0 then return s end
+    return nil
+end
+
+-- Step 5: the game noted a quest invite from the member with hunter ID `invite.hunter`.
+-- ctx = { members, peers, own_story, safe = true | false | nil (unknown) }.
+-- Returns "accept" | "wait" | "refuse", reason.
+function M.decide_invite(ctx, invite)
+    local ok, why = M.party_check(ctx.members, ctx.peers)
+    if not ok then return "refuse", why end
+    local p = M.peer_by_hunter(ctx.peers, invite.hunter)
+    if not p then return "refuse", "the invite is not from a Link Party member with the mod" end
+    local theirs = M.peer_story(p)
+    if not theirs or not ctx.own_story or ctx.own_story < 0 then return "refuse", "story point unknown" end
+    if theirs ~= ctx.own_story then
+        return "refuse", string.format("not at the same story point (yours %d, theirs %d)", ctx.own_story, theirs)
+    end
+    if ctx.safe == false then return "wait", "in a conversation or cutscene" end
+    return "accept", ctx.safe == nil and "safe moment unknown" or nil
+end
+
+-- Step 6: the game left Environment Link with `option` (a Net_Party.PARTY_SYNC_OPTION value).
+-- ctx = { members, peers, story_event = value of LEAVE_StoryEvent }.
+-- Returns "relink" | "fallback" | "ignore", reason. "fallback" = stay apart now, regroup at the hunt (M1, step 5).
+function M.decide_sync_left(ctx, option)
+    if option ~= ctx.story_event then
+        return "ignore", "not a story event (option " .. tostring(option) .. ")"
+    end
+    local ok, why = M.party_check(ctx.members, ctx.peers)
+    if not ok then return "fallback", why end
+    return "relink"
+end
+
+return M

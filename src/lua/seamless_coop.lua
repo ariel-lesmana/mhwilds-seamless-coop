@@ -1,5 +1,5 @@
 -- Seamless Co-op for Monster Hunter Wilds - REFramework autorun entry.
--- https://github.com/Hunterjet/mhwilds-seamless-coop (MIT). Modules live in autorun/seamless_coop/.
+-- https://github.com/ariel-lesmana/mhwilds-seamless-coop, based on github.com/Hunterjet/mhwilds-seamless-coop (MIT). Modules live in autorun/seamless_coop/.
 local ok, err = pcall(function()
     require("seamless_coop.main").start({
         re = re,
@@ -10,6 +10,7 @@ local ok, err = pcall(function()
         reframework = reframework,
         seamless_net = rawget(_G, "seamless_net"),
         clock = os.clock,
+        get_probe = function() return rawget(_G, "seamless_coop_probe") end,
     })
 end)
 

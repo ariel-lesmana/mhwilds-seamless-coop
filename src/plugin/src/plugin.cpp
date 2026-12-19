@@ -44,6 +44,7 @@ struct BackupStatus {
     std::string folder;
     std::size_t files = 0;
     std::uintmax_t bytes = 0;
+    std::size_t verified = 0;
     int removed = 0;
 };
 // Intentionally leaked: the detached backup thread may outlive static destruction at process exit.
@@ -103,6 +104,7 @@ void set_backup(const char* state, const std::string& message, const BackupResul
         g_backup->folder = r->destination.filename().string();
         g_backup->files = r->files;
         g_backup->bytes = r->bytes;
+        g_backup->verified = r->verified;
         g_backup->removed = r->removed;
     }
 }
@@ -144,8 +146,9 @@ void backup_worker() {
         const auto result = backup_saves(source, data / "save_backups", utc_stamp(std::time(nullptr)), settings.keep);
         if (result.ok) {
             set_backup("done", "ok", &result);
-            log_info("[seamless_net] save backup: %zu files, %llu bytes (kept %d, removed %d)", result.files,
-                     static_cast<unsigned long long>(result.bytes), settings.keep, result.removed);
+            log_info("[seamless_net] save backup: %zu files, %llu bytes, %zu read back and equal (kept %d, removed %d)",
+                     result.files, static_cast<unsigned long long>(result.bytes), result.verified, settings.keep,
+                     result.removed);
         } else {
             set_backup("failed", result.message, &result);
             log_error("[seamless_net] save backup failed: %s", result.message.c_str());
@@ -219,12 +222,13 @@ int l_status(lua_State* L) {
     set_int(L, "allowed", static_cast<lua_Integer>(g_channel->allowed_count()));
     {
         std::scoped_lock lock{g_backup->mutex};
-        lua_createtable(L, 0, 6);
+        lua_createtable(L, 0, 7);
         set_str(L, "state", g_backup->state);
         set_str(L, "message", g_backup->message);
         set_str(L, "folder", g_backup->folder);
         set_int(L, "files", static_cast<lua_Integer>(g_backup->files));
         set_int(L, "bytes", static_cast<lua_Integer>(g_backup->bytes));
+        set_int(L, "verified", static_cast<lua_Integer>(g_backup->verified));
         set_int(L, "removed", g_backup->removed);
         lua_setfield(L, -2, "backup");
     }

@@ -2,6 +2,7 @@ local t = require("lib.t")
 local fakes = require("fakes.reframework")
 local json = require("seamless_coop.core.json")
 local protocol = require("seamless_coop.net.protocol")
+local version = require("seamless_coop.core.version")
 
 local ANN_ID = "76561198000000001"
 
@@ -94,7 +95,7 @@ t.test("main: a reply from the friend makes the member compatible; leaving the p
     local w = boot({ net = net, members = { me, ann } })
     w.frames(1.5)
     local reply = assert(protocol.encode("HELLO", 1, 77, {
-        mod = "0.1.0-dev", proto = protocol.VERSION, build = 24705561, ref = "x",
+        mod = version.mod, proto = protocol.VERSION, build = 24705561, ref = "x",
         hunter = "0a1b2c3d-0001-0002-0304-05060708090a", story = 250, caps = json.array({ "party" }), t = 5,
     }))
     net.inbox = { { from = ANN_ID, data = reply } }

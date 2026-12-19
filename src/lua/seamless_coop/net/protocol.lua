@@ -54,6 +54,13 @@ M.SCHEMAS = {
     },
     BYE = { reason = enum({ "shutdown", "kill_switch", "incompatible", "left_party" }, true) },
     NOTICE = { code = str(32, true, "^[%w_]+$"), args = list(scalar(), 8) },
+    -- Step 7: a story step the sender's own game just recorded (features/follow_story.lua).
+    STORY_STEP = {
+        q = int(1, M.MAX_INT, true),
+        k = enum({ "objective", "mission_clear" }, true),
+        a = list(int(-M.MAX_INT, M.MAX_INT), 8, true),
+        ps = int(-1, 32767, true),
+    },
 }
 
 -- Types every protocol version understands (used to report mismatches).

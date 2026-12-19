@@ -22,6 +22,13 @@ M.DEFAULTS = {
     hotkey_vote_skip = "F10",
     dev_tools = false,
     dev_selftest = false,
+    -- Test parts of the M2 test build (docs/testing/m2-test-build.md), each with its own switch in the panel.
+    part_link = true,          -- step 3: modded Link Party members find and check each other
+    part_probe = false,        -- step 4: watch-only research probe (seamless_coop_probe.lua) writes a trace
+    part_auto_accept = false,  -- step 5: the leader's hunt invite (watch and decide; the accept call is locked)
+    part_relink = false,       -- step 6: Environment Link dropped by a story event (watch and decide; locked)
+    part_follow_story = false, -- step 7: follow the leader's story (watch and decide; recording is locked)
+    test_characters = {},      -- hunter IDs marked in the panel as test characters (step 7 refuses all others)
 }
 
 local RULES = {
@@ -44,6 +51,12 @@ local RULES = {
     hotkey_vote_skip = { type = "string", max = 24 },
     dev_tools = { type = "boolean" },
     dev_selftest = { type = "boolean" },
+    part_link = { type = "boolean" },
+    part_probe = { type = "boolean" },
+    part_auto_accept = { type = "boolean" },
+    part_relink = { type = "boolean" },
+    part_follow_story = { type = "boolean" },
+    test_characters = { list = "^%x%x%x%x%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x$", max = 3 },
 }
 
 -- Returns nil if valid, else a reason string.
@@ -52,6 +65,17 @@ function M.check(key, value)
     if not rule then return "unknown setting" end
     if rule.enum then
         if not rule.enum[value] then return "not an allowed value" end
+        return nil
+    end
+    if rule.list then
+        if type(value) ~= "table" then return "expected a list" end
+        local n = 0
+        for k, v in pairs(value) do
+            n = n + 1
+            if math.type(k) ~= "integer" or type(v) ~= "string" or not v:match(rule.list) then return "bad list item" end
+        end
+        if n ~= #value then return "expected a list" end
+        if n > rule.max then return "too many items" end
         return nil
     end
     if type(value) ~= rule.type then return "expected " .. rule.type end
