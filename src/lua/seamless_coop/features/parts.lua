@@ -250,8 +250,10 @@ function M.start(app, env)
     -- The hold: from the moment this PC's game calls joinSession (the hook below, also when the join is answered at
     -- once) or its Environment Link flags say it is joining, until JOIN_HOLD_S after it is done. Meanwhile the mod
     -- leaves the Link Party list alone and steps 5 to 7 wait. A joinSession with no callback holds JOIN_MAX_S at most.
-    -- Nothing tells the PC that is being joined; there, as everywhere, the list is read as plain memory only
-    -- (game/party.lua), which is what a public mod saw stop the crashes in joins on both PCs.
+    -- The PC that is being joined has no hold here. The game has join events (Net_UserInfoManager.onJoinMember,
+    -- MissionManager.evNetJoinMember); whether they fire on that PC, and early enough, is not known. There, as
+    -- everywhere, the list is read as plain memory only (game/party.lua), which is what a public mod saw stop the
+    -- crashes in joins on both PCs.
     local join -- { since, open = time of a joinSession not answered yet, flag = the game's flags were set, ended, said }
     local function join_called()
         local now = clock()
