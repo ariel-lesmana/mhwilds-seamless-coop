@@ -255,7 +255,11 @@ function M.start(env)
             return { mod = version.mod, build = steam_build or 0, ref = app.ref, hunter = app.self_hunter,
                      story = app.story_point(), caps = { "party" } }
         end,
-        local_state = function() return { st = "idle", story = app.story_point() } end,
+        -- "cutscene" while this PC is in a story scene or conversation: step 6b's inviter waits for it to end.
+        local_state = function()
+            local safe = app.parts and app.parts.safe()
+            return { st = safe == false and "cutscene" or "idle", story = app.story_point() }
+        end,
     })
     if not (cfg:get("enabled") and cfg:get("part_link")) then app.link:set_enabled(false, "kill_switch") end
     parts.start(app, env)

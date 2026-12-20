@@ -79,6 +79,7 @@ M.EVENT_WINDOW_S = 30   -- host's hold, for the log: how close an event and a ne
 M.LATER_WAIT_S = 120    -- step 6b: time for friends to come back after the game's invite (they may press Y by hand)
 M.LATER_TRIES = 3       -- step 6b: invites per drop at most, one per stretch in which the game allows a link
 M.DROP_WINDOW_S = 10    -- step 6b: how close a leave call, flag or friend's word must be to the drop to explain it
+M.SCENE_WAIT_S = 90     -- step 6b: longest wait for the dropped friends' own scene or conversation to end
 M.WORLD_CHECK_S = 5     -- step 7: seconds after a recorded step before your active objectives are compared
 M.WORLD_STABLE_S = 3    -- step 7: the leader's list must be this old (not changing) to compare with it
 M.WORLD_WAIT_S = 30     -- step 7: how long a difference may last before it counts as "did not follow"
@@ -480,18 +481,20 @@ function M.start(app, env)
             { id = "NRM.inviteLinkPartySync", fn = hand("relink_invite", "NRM.inviteLinkPartySync") },
             { id = "NRM.acceptInviteLinkPartySync", fn = hand("relink_accept", "NRM.acceptInviteLinkPartySync") },
         },
+        -- Each step carries the story point from before the game's own call (P.story_seen, last frame): a mission clear
+        -- moves the leader's story on in the same frame, and followers compare their point with the one it was taken at.
         follow_story = {
             { id = "MissionController.setClearObjective", fn = function(v)
-                bus:post("own_step", "objective", ints(v), P.acting)
+                bus:post("own_step", "objective", ints(v), P.acting, P.story_seen)
             end },
             { id = "MissionController.setMissionClear", fn = function(_, this)
                 local mission = this and math.tointeger(rcall("MissionController.get_ParentMissionID", this))
-                bus:post("own_step", "mission_clear", ints({ mission }), P.acting)
+                bus:post("own_step", "mission_clear", ints({ mission }), P.acting, P.story_seen)
             end },
             -- step 7b: the game's objective states, sent like the other steps (followers use them only for 7b)
             { id = "MissionController.setObjectiveState", fn = function(v, this)
                 local mission = this and math.tointeger(rcall("MissionController.get_ParentMissionID", this))
-                bus:post("own_step", "objective_state", ints({ mission, v[1], v[2] }), P.acting)
+                bus:post("own_step", "objective_state", ints({ mission, v[1], v[2] }), P.acting, P.story_seen)
             end },
         },
     }
@@ -873,7 +876,8 @@ function M.start(app, env)
 
     -- Step 6b -----------------------------------------------------------------------------------------------------
     -- When modded friends drop out of Environment Link for a story event and step 6 is off, stopped or got no answer:
-    -- the PC with the lowest hunter ID (of this PC and the friends who dropped out) sends the game's own menu invite
+    -- the PC with the lowest hunter ID (of this PC and every modded friend in Environment Link with it before the drop,
+    -- the same one on every PC) sends the game's own menu invite
     -- ("invite my Link Party to my environment") the next time the game allows a link here
     -- (getCanPartySyncInfoInCurrentStage, no conversation or cutscene); never twice in one such stretch, at most
     -- LATER_TRIES per drop, again at every later drop. Friends accept it by step 6 if it is on there, else with Y on the
@@ -1000,14 +1004,20 @@ function M.start(app, env)
                 return
             end
             if not kind then
-                if now - lost.at < 5 then return end
+                -- A friend's word may come late (a stalled side channel delivers within Steam's timeout, about 10 s).
+                if now - lost.at < M.DROP_WINDOW_S then return end
                 note6b("Environment Link dropped and no story event was seen on this PC or from a friend: 6b does "
                     .. "nothing, link by hand")
                 lost = nil
                 return
             end
             lost.source = how
-            lost.inviter = coop.inviter(app.self_hunter or "", lost.hunters)
+            -- Who invites is decided over everyone who was in Environment Link with this PC before the drop, so every
+            -- PC picks the same one: over the dropped friends alone, each PC still linked with a lower ID would invite.
+            local before = {}
+            for _, h in ipairs(lost.hunters) do before[#before + 1] = h end
+            for h in pairs(cur) do before[#before + 1] = h end
+            lost.inviter = coop.inviter(app.self_hunter or "", before)
             note6b(string.format("Environment Link dropped (%s); %s", how, lost.inviter == app.self_hunter
                 and "this PC sends the game's invite when the game allows a link" or "a friend sends the invite"))
         end
@@ -1037,8 +1047,14 @@ function M.start(app, env)
                 .. "game's menu by hand; 6b tries again at the next drop", M.LATER_TRIES))
         end
         local allowed, safe = allowed_here(), P.safe()
-        local said = string.format("allowed here: %s, safe moment: %s", allowed == nil and "unknown" or tostring(allowed),
-            safe == nil and "unknown" or tostring(safe))
+        -- A dropped friend still in its own scene could miss the game's notice: their heartbeat says when it ends.
+        local in_scene = 0
+        for _, h in ipairs(lost.hunters) do
+            local p = coop.peer_by_hunter(app.link.peers, h)
+            if p and p.remote_state and p.remote_state.st == "cutscene" then in_scene = in_scene + 1 end
+        end
+        local said = string.format("allowed here: %s, safe moment: %s, friends still in a scene or conversation: %d",
+            allowed == nil and "unknown" or tostring(allowed), safe == nil and "unknown" or tostring(safe), in_scene)
         if said ~= allowed_said then
             allowed_said = said
             log:info("relink_later: the game says Environment Link %s", said)
@@ -1047,6 +1063,7 @@ function M.start(app, env)
             lost.gap = true
             return
         end
+        if in_scene > 0 and now - lost.at < M.SCENE_WAIT_S then return end
         if (lost.tries > 0 or A6.calls > lost.a6) and not lost.gap then
             return once6b("gap", "the last invite got no friend back; waiting for the next moment the game allows a "
                 .. "link (it allows one now, so the same call now would be the same try)")
@@ -1113,7 +1130,7 @@ function M.start(app, env)
     local function leads() return cfg:get("follow_lead") == true end
     P.leads = leads
 
-    bus:on("own_step", function(kind, a, by_mod)
+    bus:on("own_step", function(kind, a, by_mod, seen)
         P.follow:own_step(kind, a)
         if a[1] and a[1] >= 0 then P.my_mission = a[1] end
         if by_mod or not active("follow_story") then return end
@@ -1126,16 +1143,17 @@ function M.start(app, env)
             return
         end
         P.step_q = P.step_q + 1
+        local ps = seen or app.story_point()
         local sent = 0
         for _, p in pairs(app.link.peers) do
             if p.state == "compatible"
-                and app.link:send(p, "STORY_STEP", { q = P.step_q, k = kind, a = a, ps = app.story_point() }) then
+                and app.link:send(p, "STORY_STEP", { q = P.step_q, k = kind, a = a, ps = ps }) then
                 sent = sent + 1
             end
         end
         if kind ~= "objective_state" then -- states are many; sent quietly
             log:info("follow: your game recorded %s %s at story %d; step %d sent to %d friend(s)", kind, args_text(a),
-                app.story_point(), P.step_q, sent)
+                ps, P.step_q, sent)
         end
     end)
 
@@ -1543,6 +1561,10 @@ function M.start(app, env)
     step("relink", tick6, function() awaiting, linking = nil, nil end)
     step("relink_later", tick6b, function() lost, linked = nil, {} end)
     step("follow_story", follow_tick, follow_tick)
+    -- The leader's story point each frame, for the steps its game records in the next one (follow_story hooks).
+    app.sched:on_frame("story seen", function()
+        P.story_seen = leads() and active("follow_story") and app.story_point() or nil
+    end)
 
     function P.set_lead(on)
         cfg:set("follow_lead", on)

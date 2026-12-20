@@ -883,6 +883,8 @@ t.test("parts: step 6b with step 6 off waits while the game allows no link here,
     wait(w, 12)
     linked(w, false)
     wait(w, 8)
+    t.no(w.logged("relink_later: Environment Link dropped and no story event was seen"), "a friend's word may come late")
+    wait(w, 6)
     t.ok(w.logged("relink_later: Environment Link dropped and no story event was seen on this PC or from a friend: 6b "
         .. "does nothing, link by hand"))
     t.eq(#w.game.called("reqLinkPartySyncInvite"), 3)

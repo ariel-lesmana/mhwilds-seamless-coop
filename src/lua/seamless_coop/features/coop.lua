@@ -94,8 +94,8 @@ function M.drop_source(seen, at, window)
     return nil
 end
 
--- Step 6b: who sends the invite: the lowest hunter ID of this PC and the friends who dropped out (IDs compared,
--- never logged). The others accept it.
+-- Step 6b: who sends the invite: the lowest hunter ID of this PC and `hunters`, every modded friend who was in
+-- Environment Link with it before the drop (IDs compared, never logged). The others accept it.
 function M.inviter(self_hunter, hunters)
     local low = self_hunter
     for _, h in ipairs(hunters) do
