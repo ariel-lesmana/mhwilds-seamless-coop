@@ -27,7 +27,7 @@ M.LABELS = {
     auto_accept = "Step 5: join the leader's hunt by itself",
     relink = "Step 6: stay linked through the story by itself",
     follow_story = "Step 7: follow the leader's story by itself (test characters only)",
-    join_pause = "Safety: read no Link Party list while the game joins Environment Link",
+    join_pause = "Safety: read no Link Party list while the game joins (Environment Link, Link Party, hunt)",
     relink_later = "Step 6b: re-link by the game's own invite at the next moment it allows a link",
     follow_states = "Step 7b: if your world does not follow a step, also record the leader's objective states",
 }
@@ -68,6 +68,8 @@ M.ACCEPT_CHECK_S = 30   -- step 5 and 6 accepts: time for the game to show the r
 M.INVITE_CHECK_S = 60   -- step 6 invite: time for a friend to come back into Environment Link
 M.RELINK_WAIT_S = 120   -- step 6 friend: how long the leader's new invite is awaited
 M.RELINK_DECIDE_S = 3   -- step 6: who invites when several PCs dropped (the lowest hunter ID)
+M.JOIN_HOLD_S = 5       -- join pause: seconds without member reads after the game says it finished joining
+M.JOIN_MAX_S = 60       -- join pause: a joinSession call with no callback stops holding reads after this
 M.LATER_WAIT_S = 120    -- step 6b: time for friends to come back after the game's invite (they may press Y by hand)
 M.LATER_TRIES = 3       -- step 6b: invites per drop at most, one per stretch in which the game allows a link
 M.DROP_WINDOW_S = 10    -- step 6b: how close a leave call, flag or friend's word must be to the drop to explain it
@@ -241,27 +243,38 @@ function M.start(app, env)
         return rcall("MissionManager.getEnableMissionController", sdk.get_managed_singleton("app.MissionManager"), mission)
     end
 
-    -- The game says it is joining Environment Link (or loading into it): false, true, or nil when it can't be asked.
-    -- While it is, the mod reads no Link Party list and the acts touch no member (main.lua, the ticks below).
-    local join_since
+    -- The game is joining: its Environment Link flags say so, or a joinSession call was seen without its callback
+    -- yet (at most JOIN_MAX_S). While it does, and JOIN_HOLD_S after, the mod reads no Link Party list, the acts touch
+    -- no member, and the member objects from the last reading are let go (main.lua, the ticks below). A public mod
+    -- traced game crashes during or right after joins to reading those lists through REFramework objects.
+    local join_since, join_until, join_seen
     function P.join_wait(now)
         if not active("join_pause") then
-            join_since = nil
+            join_since, join_until = nil, nil
             return false
         end
         local np = net_party()
-        local a, b = rcall("Net_Party.get_IsJoiningSync", np), rcall("Net_Party.get_IsJoiningSyncToLoad", np)
-        if a == true or b == true then
+        local why
+        if rcall("Net_Party.get_IsJoiningSync", np) == true or rcall("Net_Party.get_IsJoiningSyncToLoad", np) == true then
+            why = "the game is joining Environment Link"
+        elseif join_seen and not join_seen.done and now - join_seen.at < M.JOIN_MAX_S then
+            why = "the game is joining a session (joinSession)"
+        end
+        if why then
+            join_until = nil
             if not join_since then
                 join_since = now
-                log:info("party: the game is joining Environment Link: no Link Party list read until it is done")
+                for _, m in ipairs(app.members or {}) do m.ui = nil end -- no game object held through the join
+                log:info("party: %s: no Link Party list read until it is done", why)
             end
             return true
         end
-        if join_since then
-            log:info("party: the game finished joining after %d s: Link Party list read again", math.floor(now - join_since + 0.5))
-            join_since = nil
-        end
+        if not join_since then return false end
+        join_until = join_until or now + M.JOIN_HOLD_S
+        if now < join_until then return true end
+        log:info("party: the game finished joining after %d s, then %d s held: Link Party list read again",
+            math.floor(now - join_since - M.JOIN_HOLD_S + 0.5), M.JOIN_HOLD_S)
+        join_since, join_until = nil, nil
         return false
     end
 
@@ -382,6 +395,12 @@ function M.start(app, env)
         },
     }
     HOOKS.relink_later = HOOKS.relink
+    -- Join pause: watched only, never a game call in here.
+    HOOKS.join_pause = {
+        { id = "NRM.joinSession.id", fn = function() join_seen = { at = clock() } end },
+        { id = "NRM.joinSession.info", fn = function() join_seen = { at = clock() } end },
+        { id = "NRM.joinSessionCallback", fn = function() if join_seen then join_seen.done = clock() end end },
+    }
     local entry_params = {}
     for _, e in ipairs(app.registry.entries) do entry_params[e.id] = e.params end
 
@@ -1293,7 +1312,7 @@ function M.start(app, env)
             return "if a recorded step does not move your world, records the leader's active objectives and then its "
                 .. "objective states, forward only"
         elseif name == "join_pause" then
-            return "reads no Link Party list while the game joins Environment Link"
+            return "reads no Link Party list while the game joins Environment Link or a session, and 5 s after"
         end
         if leads() then return "leads: sends this PC's story steps to the friends, records none" end
         return "acts by itself at safe moments through the game's own story routines, forward only"

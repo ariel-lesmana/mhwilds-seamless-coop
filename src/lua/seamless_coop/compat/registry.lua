@@ -16,6 +16,7 @@ M.features = {
     acts = { label = "Steps 5 and 6: making the game calls" },
     relink_later = { label = "Step 6b: the game's own Environment Link invite, where it allows a link" },
     join_guard = { label = "No member reads while the game joins" },
+    join_watch = { label = "The game's session joins (watched, for the join pause)" },
     link_checks = { label = "Environment Link checks (read only, for the log)" },
     world_check = { label = "Step 7: does your world follow (read only)" },
     follow_states = { label = "Step 7b: objective states" },
@@ -150,6 +151,16 @@ M.entries = {
       feature = "join_guard" },
     { id = "Net_Party.get_IsJoiningSyncToLoad", kind = "method", type = "app.Net_Party", sig = "get_IsJoiningSyncToLoad()",
       feature = "join_guard" },
+    -- build 7, watched only: the game's session joins (signatures.log on 26623353), so the join pause also covers a
+    -- Link Party or hunt join, not only Environment Link. Whether every join goes through these is not known.
+    { id = "NRM.joinSession.id", kind = "method", type = "app.NetworkRequestManager",
+      sig = "joinSession(app.net_session_manager.SESSION_TYPE, System.UInt32, "
+          .. "System.Action`2<System.Boolean,app.NETWORK_ERROR_CODE>)", feature = "join_watch" },
+    { id = "NRM.joinSession.info", kind = "method", type = "app.NetworkRequestManager",
+      sig = "joinSession(app.net_session_manager.SESSION_TYPE, app.net_session_manager.cJoinSessionInfo, "
+          .. "System.Action`2<System.Boolean,app.NETWORK_ERROR_CODE>)", feature = "join_watch" },
+    { id = "NRM.joinSessionCallback", kind = "method", type = "app.NetworkRequestManager",
+      sig = "joinSessionCallback(System.Boolean, System.Int32, System.Byte[])", feature = "join_watch" },
     -- build 6, read only for the log: the game's own flag that it left Environment Link for a story event (probe 0.1.4
     -- read it on 26623353: "syncLeaveStoryEvent"), and the game's own question whether this PC may accept a link
     -- invite (signatures.log: returns app.NETWORK_ERROR_CODE)

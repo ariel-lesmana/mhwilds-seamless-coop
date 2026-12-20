@@ -369,6 +369,11 @@ function M.game(opts)
             end },
         } },
         ["app.NetworkRequestManager"] = { methods = {
+            ["joinSession(app.net_session_manager.SESSION_TYPE, System.UInt32, System.Action`2<System.Boolean,app.NETWORK_ERROR_CODE>)"] = {
+                fn = function() end },
+            ["joinSession(app.net_session_manager.SESSION_TYPE, app.net_session_manager.cJoinSessionInfo, System.Action`2<System.Boolean,app.NETWORK_ERROR_CODE>)"] = {
+                fn = function() end },
+            ["joinSessionCallback(System.Boolean, System.Int32, System.Byte[])"] = { fn = function() end },
             ["acceptInviteLinkPartyQuest(System.Guid, System.Action`2<System.Boolean,app.NETWORK_ERROR_CODE>)"] = {
                 params = { GUID, ACTION }, fn = function(_, id, cb)
                     record("acceptInviteLinkPartyQuest", id, cb)

@@ -675,7 +675,7 @@ t.test("parts: a learned.json holding anything but roles is not used", function(
     t.ok(w.logged("learned%.json: the auto_accept entry is not a known call with roles only; not used"))
     t.ok(w.logged("learned%.json: the relink_accept entry is not a known call with roles only; not used"))
     t.eq(w.app.parts.learned.auto_accept, nil)
-    t.ok(w.logged("ready: all 58 game entries found, every feature on"))
+    t.ok(w.logged("ready: all 61 game entries found, every feature on"))
 end)
 
 t.test("parts: step 7 refuses until this launch's save backup was read back and found equal", function()
@@ -725,7 +725,7 @@ t.test("parts: a part whose game entries are missing is unavailable and says why
     t.ok(app.parts.status.relink:find("^unavailable"), app.parts.status.relink)
     local ready
     for _, l in ipairs(app.log:lines()) do
-        if l:find("NOT READY: 12 of 58 game entries missing, features off: auto_accept, join_guard, link_checks, relink", 1, true) then ready = l end
+        if l:find("NOT READY: 12 of 61 game entries missing, features off: auto_accept, join_guard, link_checks, relink", 1, true) then ready = l end
     end
     t.ok(ready, "the plain NOT READY line")
 end)
@@ -747,7 +747,7 @@ local function wait(w, seconds, story)
     end
 end
 
-t.test("parts: no Link Party list is read while the game joins Environment Link, nor while the mod is off", function()
+t.test("parts: no Link Party list is read while the game joins Environment Link or a session, 5 s after, nor while the mod is off", function()
     local w = boot({ config = cfg() })
     w.ann_says_hello()
     w.frames(1.1)
@@ -758,9 +758,31 @@ t.test("parts: no Link Party list is read while the game joins Environment Link,
     t.eq(w.game.list_reads, n, "no read while the game joins")
     t.ok(w.logged("party: the game is joining Environment Link: no Link Party list read until it is done"))
     w.game.joining = false
-    w.frames(1.1)
+    w.frames(3)
+    t.eq(w.game.list_reads, n, "held a few seconds after the game finished joining")
+    w.frames(3.1)
     t.ok(w.game.list_reads > n, "read again")
-    t.ok(w.logged("party: the game finished joining after %d+ s: Link Party list read again"))
+    t.ok(w.logged("party: the game finished joining after %d+ s, then 5 s held: Link Party list read again"))
+    -- A Link Party or hunt join (joinSession) holds the reads too, until its callback and 5 s after.
+    n = w.game.list_reads
+    w.game.sdk.fire("joinSession", { 0, {}, 2, 7, 0 })
+    w.frames(10)
+    t.eq(w.game.list_reads, n, "no read while a session join waits for its callback")
+    t.ok(w.logged("party: the game is joining a session %(joinSession%): no Link Party list read until it is done"))
+    t.eq(w.app.members[1].ui, nil, "the member objects of the last reading are let go")
+    w.game.sdk.fire("joinSessionCallback", { 0, {}, 1, 0, 0 })
+    w.frames(4)
+    t.eq(w.game.list_reads, n)
+    w.frames(2.1)
+    t.ok(w.game.list_reads > n, "read again after the callback and the hold")
+    t.ok(w.app.members[1].ui ~= nil)
+    -- A join whose callback never comes holds the reads 60 s at most.
+    n = w.game.list_reads
+    w.game.sdk.fire("joinSession", { 0, {}, 2, 7, 0 })
+    w.frames(62)
+    t.eq(w.game.list_reads, n)
+    w.frames(6)
+    t.ok(w.game.list_reads > n, "read again after 60 s and the hold")
     w.keys[0x11], w.keys[0x7B] = true, true
     w.frames(0.1)
     w.keys[0x11], w.keys[0x7B] = false, false
