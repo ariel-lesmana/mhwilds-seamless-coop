@@ -457,7 +457,9 @@ function M.start(app, env)
                     tostring(accepting.mission))
                 accepting = nil
             elseif now >= accepting.deadline then
-                A5:outcome(false, string.format("the invite is still there after %d s", M.ACCEPT_CHECK_S))
+                A5:outcome(false, still == true and string.format("the invite is still there after %d s", M.ACCEPT_CHECK_S)
+                    or string.format("the game could not be asked for %d s whether the invite is still there",
+                        M.ACCEPT_CHECK_S))
                 P.status.auto_accept = "stopped for this session: " .. tostring(A5.stopped)
                 accepting = nil
             end
