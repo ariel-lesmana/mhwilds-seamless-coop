@@ -71,6 +71,17 @@ if (-not $GameDir -or -not (Test-Path -LiteralPath (Join-Path $GameDir 'MonsterH
     Stop-Here "Game folder not found ($GameDir). Pass -GameDir <the folder with MonsterHunterWilds.exe>."
 }
 Write-Host "Game folder: $GameDir"
+# Vortex keeps a list of what it put in the game folder (vortex.deployment*.json). remove-mod.ps1 would move those
+# files away behind Vortex's back, so they come out through Vortex, which keeps them for later.
+foreach ($f in @(Get-ChildItem -LiteralPath $GameDir -Filter 'vortex.deployment*.json' -Force)) {
+    $listed = 1
+    try { $listed = @((Get-Content -LiteralPath $f.FullName -Raw | ConvertFrom-Json).files).Count } catch { }
+    if ($listed -gt 0) {
+        Stop-Here ('Vortex has mods in the game folder (it lists them in ' + $f.Name + '). Open Vortex, Mods, press ' +
+            'Purge (your mods stay in Vortex), then run this again. After playing with this mod: remove-mod.ps1, ' +
+            'then Deploy in Vortex.')
+    }
+}
 if (Test-Path -LiteralPath (Join-Path $GameDir 'dinput8.dll')) {
     Stop-Here 'dinput8.dll is already in the game folder (REFramework or another mod). Run remove-mod.ps1 first.'
 }

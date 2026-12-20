@@ -35,6 +35,17 @@ function Check([bool]$Ok, [string]$What) {
 }
 function GameFiles { (@(Get-ChildItem -LiteralPath $game -Force | ForEach-Object { $_.Name }) | Sort-Object) -join ',' }
 
+# Vortex has mods deployed (its list names files): install stops before the save copy and says to purge them there.
+$vortex = Join-Path $game 'vortex.deployment.monsterhunterwilds-reframework.json'
+Set-Content -LiteralPath $vortex -Value '{"files":[{"relPath":"dinput8.dll","source":"REFramework"}]}'
+Check ((Run $install @('-ModZip', $ModZip)) -eq 2) 'install stops while Vortex has mods in the game folder'
+Check (($script:out -join "`n") -match 'Purge') 'and says to purge them in Vortex first'
+Check (@(Get-ChildItem -LiteralPath $bk).Count -eq 0) 'nothing copied or installed'
+Set-Content -LiteralPath $vortex -Value '{"files":[]}'
+Check ((Run $install @('-ModZip', $ModZip, '-DryRun')) -eq 0) 'after a purge in Vortex (empty list) the install goes on'
+Remove-Item -LiteralPath $vortex
+Get-ChildItem -LiteralPath $bk | Remove-Item -Recurse -Force
+
 Check ((Run $install @('-ModZip', $ModZip, '-DryRun')) -eq 0) 'dry run passes'
 Check ((GameFiles) -eq 'MonsterHunterWilds.exe') 'dry run leaves the game folder as it was'
 $copy = @(Get-ChildItem -LiteralPath $bk -Directory -Filter 'MHWilds-save-*')

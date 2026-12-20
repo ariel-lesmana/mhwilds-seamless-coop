@@ -74,6 +74,9 @@ else {
     Write-Host "Removed $($items.Count) items; they are in $dest" -ForegroundColor Green
 }
 if ($DryRun) { exit 0 }
+if (@(Get-ChildItem -LiteralPath $GameDir -Filter 'vortex.deployment*.json' -Force).Count -gt 0) {
+    Write-Host 'Mods from Vortex: open Vortex and press Deploy to put them back.' -ForegroundColor Yellow
+}
 
 $list = Get-ChildItem -LiteralPath $BackupRoot -Directory -Filter 'MHWilds-save-*' -ErrorAction SilentlyContinue |
     Sort-Object Name | ForEach-Object { Join-Path $_.FullName 'game-folder-before.txt' } |
