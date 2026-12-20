@@ -57,10 +57,12 @@ M.SCHEMAS = {
     -- Step 7: a story step the sender's own game just recorded (features/follow_story.lua).
     STORY_STEP = {
         q = int(1, M.MAX_INT, true),
-        k = enum({ "objective", "mission_clear" }, true),
+        k = enum({ "objective", "mission_clear", "objective_state" }, true),
         a = list(int(-M.MAX_INT, M.MAX_INT), 8, true),
         ps = int(-1, 32767, true),
     },
+    -- Step 7: the objectives active in the sender's own game for mission m, whenever they change (world check).
+    OBJECTIVES = { m = int(-1, M.MAX_INT, true), en = list(int(-M.MAX_INT, M.MAX_INT), 32, true) },
     -- Step 6: the sender's game just left Environment Link for a story event (features/parts.lua); st = its stage.
     RELINK = { st = int(-1, 1000, true) },
 }

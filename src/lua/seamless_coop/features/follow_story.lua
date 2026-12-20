@@ -3,7 +3,7 @@
 -- P1: progress is never lowered, a save that is ahead of the leader's is never written, nothing is ever rolled back.
 local M = {}
 
-M.KINDS = { objective = true, mission_clear = true }
+M.KINDS = { objective = true, mission_clear = true, objective_state = true }
 
 -- Own story point against the leader's: "same", "behind", "ahead", or nil when either is unknown.
 function M.classify(own, leader)
@@ -117,6 +117,37 @@ function Follow:drop(from)
     end
     self.queue = kept
     return n
+end
+
+local function has(list, v)
+    for _, x in ipairs(list or {}) do
+        if x == v then return true end
+    end
+    return false
+end
+M.has = has
+
+-- Step 7b, forward only: may this PC record objective `o` at `state`? st = { enable, skip, clear }, the game's own
+-- OBJECTIVE_STATE values (WAIT, the start state, is never written). enabled/cleared: this PC's own lists, read now.
+-- CLEAR or SKIP is allowed on an objective that is cleared in the list but still active (the world did not follow).
+function M.forward_state(state, o, st, enabled, cleared)
+    if state ~= st.enable and state ~= st.skip and state ~= st.clear then return false, "not a forward state" end
+    if state == st.enable then
+        if has(cleared, o) then return false, "already cleared in your game" end
+        if has(enabled, o) then return false, "already active in your game" end
+        return true
+    end
+    if has(cleared, o) and not has(enabled, o) then return false, "already cleared in your game" end
+    return true
+end
+
+-- Same objectives active, order ignored.
+function M.same_set(a, b)
+    if #(a or {}) ~= #(b or {}) then return false end
+    for _, v in ipairs(a) do
+        if not has(b, v) then return false end
+    end
+    return true
 end
 
 return M

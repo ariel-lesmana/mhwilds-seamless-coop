@@ -113,6 +113,15 @@ function M.sdk(types, singletons)
             for sig, spec in pairs(t.methods or {}) do out[#out + 1] = handle(sig, spec) end
             return out
         end
+        -- Static fields (enum values): name and value, for reading an enum value's name.
+        function td:get_fields()
+            local out = {}
+            for fname, v in pairs(t.fields or {}) do
+                out[#out + 1] = { get_name = function() return fname end, get_data = function() return v end,
+                                  is_static = function() return true end }
+            end
+            return out
+        end
         function td:get_field(fname)
             if not t.fields or t.fields[fname] == nil then return nil end
             local v = t.fields[fname]
@@ -208,10 +217,16 @@ M.LEAVE_SYNC = "app.NetworkRequestManager.INet_LinkParty.leaveLinkPartySync"
 -- { valid, self, hunter (guid), user (guid), name, platform, index, progress, sync, stage, in_quest }.
 -- Invites: g.quest_invites[guid text] = { mission, quest }, g.sync_invites[guid text] = { password, stage }, keyed by
 -- whichever ID the test chooses (the game's own choice is what the mod must find out). g.calls lists every act call.
--- g.refuse = { quest = "error" | "ignore", sync = ..., invite = ... } makes the game refuse.
+-- g.refuse = { quest = "error" | "ignore", sync = ..., invite = ..., menu = ... } makes the game refuse.
+-- Build 6: g.can_sync (the game allows Environment Link here), g.joining (the game is joining Environment Link),
+-- g.join_code (what isEnableJoinAcceptPartySync answers), g.leave_flag (_IsLeaveStoryEvent); a mission controller
+-- keeps `enabled` and `cleared` objective lists; g.world_follows = false makes recorded clears move nothing there,
+-- g.states_work = false the same for objective states.
 function M.game(opts)
     opts = opts or {}
     local g = { members = opts.members or {}, progress = opts.progress or 250, link_value = 3, talking = false,
+                can_sync = true, joining = false, join_code = 0, leave_flag = false, world_follows = true,
+                states_work = true,
                 cutscene = false, quest_invites = {}, sync_invites = {}, calls = {}, refuse = {}, controllers = {},
                 quest_list = M.fobj({ _Array = { get_elements = function() return {} end } }) }
     local function me()
@@ -228,12 +243,43 @@ function M.game(opts)
         return out
     end
     -- The controller of an active mission on this PC: records the story steps the mod makes.
-    function g.activate(mission)
-        local c = { mission = mission, steps = {} }
+    function g.activate(mission, enabled)
+        local c = { mission = mission, steps = {}, enabled = enabled or { 1 }, cleared = {} }
         g.controllers[mission] = c
         return c
     end
-    local party, nrm = { name = "party" }, { name = "nrm" }
+    -- A game List<Int32>: Count and Item, as REFramework calls them.
+    local function int_list(items)
+        return { call = function(_, name, i)
+            if name == "get_Count" then return #items end
+            if name == "get_Item" then return items[i + 1] end
+        end }
+    end
+    local function drop(list, v)
+        for i = #list, 1, -1 do
+            if list[i] == v then table.remove(list, i) end
+        end
+    end
+    local function add(list, v)
+        for _, x in ipairs(list) do
+            if x == v then return end
+        end
+        list[#list + 1] = v
+    end
+    local party = { name = "party", fields = {} }
+    function party.get_field(self, name)
+        if name == "_IsLeaveStoryEvent" then return g.leave_flag end
+        return self.fields[name]
+    end
+    local nrm = { name = "nrm" }
+    local hud = { get_type_definition = function()
+        return { get_full_name = function() return "app.GUI020011" end }
+    end }
+    local other_gui = { get_type_definition = function()
+        return { get_full_name = function() return "app.GUI000001" end }
+    end }
+    g.huds = { other_gui, hud }
+    local gm = { name = "gm", fields = { _AllGUI = { get_elements = function() return g.huds end } } }
     local list = { fields = {} }
     list.fields._ListInfo = { get_elements = function() return g.members end }
     local uim, mm = { name = "uim" }, { name = "mm" }
@@ -247,6 +293,7 @@ function M.game(opts)
             ["getProgressId()"] = function() return g.progress end,
             ["getPartySyncProgressId()"] = function() return 0 end,
             ["getEnableMissionController(app.MissionIDList.ID)"] = function(_, mission) return g.controllers[mission] end,
+            ["getCanPartySyncInfoInCurrentStage()"] = function() return g.can_sync end,
         } },
         ["app.NetworkManager"] = { methods = { ["get_UserInfoManager()"] = function() return uim end },
                                    fields = { _Party = true, _RequestManager = true } },
@@ -254,6 +301,7 @@ function M.game(opts)
         ["app.Net_UserInfoManager"] = { methods = {
             ["getUserInfoList(app.net_session_manager.SESSION_TYPE)"] = function(_, st)
                 assert(st == g.link_value, "expected the LINK session type")
+                g.list_reads = (g.list_reads or 0) + 1
                 return list
             end,
         } },
@@ -301,8 +349,24 @@ function M.game(opts)
             ["isRecvInviteSync(System.Guid)"] = function(_, id) return g.sync_invites[gtext(id)] ~= nil end,
             ["getInviteSyncInfo(System.Guid)"] = function(_, id)
                 local inv = g.sync_invites[gtext(id)]
-                return inv and M.fobj({ _Password = inv.password, _Stage = inv.stage }) or nil
+                return inv and M.fobj({ _Password = inv.password, _Stage = inv.stage, _HostProgress = inv.host }) or nil
             end,
+            ["isEnableJoinAcceptPartySync(System.Guid)"] = function() return g.join_code end,
+            ["get_IsJoiningSync()"] = function() return g.joining end,
+            ["get_IsJoiningSyncToLoad()"] = function() return false end,
+        }, fields = { _IsLeaveStoryEvent = true } },
+        ["app.NETWORK_ERROR_CODE"] = { fields = { NONE = 0, FAKE_STORY_BEHIND = 7 } },
+        ["app.MissionController.OBJECTIVE_STATE"] = { fields = { WAIT = 0, ENABLE = 1, SKIP = 2, CLEAR = 3 } },
+        ["app.GUIManager"] = { fields = { _AllGUI = true } },
+        ["app.GUI020011"] = {},
+        -- The game's menu request: invites the whole Link Party; here they all come back at once (as if each pressed Y).
+        ["app.cGUINetworkRequest"] = { methods = {
+            reqLinkPartySyncInvite = { static = true, params = { M.ptype("app.GUI020011", "obj") }, fn = function(_, gui)
+                record("reqLinkPartySyncInvite", gui)
+                if g.refuse.menu == "error" then error("refused") end
+                if g.refuse.menu == "ignore" then return end
+                for _, m in ipairs(g.members) do m.sync = true end
+            end },
         } },
         ["app.NetworkRequestManager"] = { methods = {
             ["acceptInviteLinkPartyQuest(System.Guid, System.Action`2<System.Boolean,app.NETWORK_ERROR_CODE>)"] = {
@@ -337,16 +401,31 @@ function M.game(opts)
         ["app.Net_Party.PARTY_SYNC_OPTION"] = { fields = { LEAVE_StoryEvent = 1 } },
         ["app.MissionController"] = { methods = {
             setClearObjective = { fn = function(c, mission, objective, b)
-                if type(c) == "table" and c.steps then c.steps[#c.steps + 1] = { mission, objective, b } end
+                if type(c) == "table" and c.steps then
+                    c.steps[#c.steps + 1] = { mission, objective, b }
+                    if g.world_follows then
+                        drop(c.enabled, objective)
+                        add(c.cleared, objective)
+                        add(c.enabled, objective + 1)
+                    end
+                end
             end, params = { M.ptype("app.MissionIDList.ID", "enum"),
                 M.ptype("System.Int32", "prim"), M.ptype("System.Boolean", "prim") } },
+            ["setObjectiveState(System.Int32, app.MissionController.OBJECTIVE_STATE)"] = { fn = function(c, o, state)
+                c.steps[#c.steps + 1] = { "state", o, state }
+                if not g.states_work then return end
+                if state == 1 then add(c.enabled, o) end
+                if state == 3 then drop(c.enabled, o) add(c.cleared, o) end
+            end, params = { M.ptype("System.Int32", "prim"), M.ptype("app.MissionController.OBJECTIVE_STATE", "enum") } },
+            ["getEnableObjectiveIdList()"] = function(c) return int_list(c.enabled) end,
+            ["getClearObjectiveList()"] = function(c) return int_list(c.cleared) end,
             setMissionClear = { fn = function(c) if type(c) == "table" and c.steps then c.steps[#c.steps + 1] = { "clear" } end end },
             ["get_ParentMissionID()"] = function(c) return c.mission end,
         } },
     }
     for _, name in ipairs(opts.remove_types or {}) do g.types[name] = nil end
     g.singletons = { ["app.MissionManager"] = mm, ["app.NetworkManager"] = nm, ["app.DialogueManager"] = {},
-                     ["app.DemoMediator"] = {} }
+                     ["app.DemoMediator"] = {}, ["app.GUIManager"] = gm }
     g.sdk = M.sdk(g.types, g.singletons)
     return g
 end

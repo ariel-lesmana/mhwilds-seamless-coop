@@ -76,4 +76,32 @@ function M.decide_sync_left(ctx, option)
     return "relink"
 end
 
+-- Step 6b: why modded friends dropped out of this PC's Environment Link at time `at`, from what the mod saw within
+-- `window` s. seen = { leave = { at, option } (this PC's leaveLinkPartySync), story_event = LEAVE_StoryEvent's value,
+-- own_flag = the game's _IsLeaveStoryEvent (true, false or nil), relink = { at, who } (a friend's RELINK) }.
+-- Returns "story", how it is known | "purpose", how | nil (not known).
+function M.drop_source(seen, at, window)
+    local l = seen.leave
+    if l and math.abs(l.at - at) <= window then
+        if l.option == seen.story_event then
+            return "story", "your game left it for a story event (leaveLinkPartySync, option " .. tostring(l.option) .. ")"
+        end
+        return "purpose", "your game left it with option " .. tostring(l.option) .. ", not a story event"
+    end
+    if seen.own_flag == true then return "story", "your game's own flag _IsLeaveStoryEvent is set" end
+    local r = seen.relink
+    if r and math.abs(r.at - at) <= window then return "story", "friend " .. r.who .. "'s game left it for a story event" end
+    return nil
+end
+
+-- Step 6b: who sends the invite: the lowest hunter ID of this PC and the friends who dropped out (IDs compared,
+-- never logged). The others accept it.
+function M.inviter(self_hunter, hunters)
+    local low = self_hunter
+    for _, h in ipairs(hunters) do
+        if h < low then low = h end
+    end
+    return low
+end
+
 return M

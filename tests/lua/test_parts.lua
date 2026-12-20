@@ -131,7 +131,7 @@ local function no_personal_data(w)
     end
 end
 
-t.test("parts: the panel has one switch per step; only step 3 and the signature list are on at first", function()
+t.test("parts: the panel has one switch per step; only step 3, the signature list and the two safety parts are on at first", function()
     local w = boot()
     w.draw()
     for _, name in ipairs(parts.ORDER) do
@@ -140,7 +140,8 @@ t.test("parts: the panel has one switch per step; only step 3 and the signature 
             if c.name == "checkbox" and c.args[1] == parts.LABELS[name] then found = c end
         end
         t.ok(found, name)
-        t.eq(found.args[2], name == "link" or name == "signatures", name)
+        t.eq(found.args[2], name == "link" or name == "signatures" or name == "join_pause" or name == "follow_states",
+            name)
     end
     t.ok(w.imgui.has_text("not marked as a test character") or w.imgui.has_text("NOT a test character"))
 end)
@@ -674,7 +675,7 @@ t.test("parts: a learned.json holding anything but roles is not used", function(
     t.ok(w.logged("learned%.json: the auto_accept entry is not a known call with roles only; not used"))
     t.ok(w.logged("learned%.json: the relink_accept entry is not a known call with roles only; not used"))
     t.eq(w.app.parts.learned.auto_accept, nil)
-    t.ok(w.logged("ready: all 43 game entries found, every feature on"))
+    t.ok(w.logged("ready: all 58 game entries found, every feature on"))
 end)
 
 t.test("parts: step 7 refuses until this launch's save backup was read back and found equal", function()
@@ -724,7 +725,266 @@ t.test("parts: a part whose game entries are missing is unavailable and says why
     t.ok(app.parts.status.relink:find("^unavailable"), app.parts.status.relink)
     local ready
     for _, l in ipairs(app.log:lines()) do
-        if l:find("NOT READY: 8 of 43 game entries missing, features off: auto_accept, relink", 1, true) then ready = l end
+        if l:find("NOT READY: 12 of 58 game entries missing, features off: auto_accept, join_guard, link_checks, relink", 1, true) then ready = l end
     end
     t.ok(ready, "the plain NOT READY line")
+end)
+
+-- Build 7 ------------------------------------------------------------------------------------------------------------
+local HIGH_HUNTER = "0d000000-0001-0001-0101-010101010101" -- boot({ high = true }): above Ann's, so Ann invites
+local LEAVE_STORY, LEAVE_NONE = { 0, {}, 1, 1 }, { 0, {}, 0, 0 }
+
+local function linked(w, on)
+    w.me.sync, w.ann.sync = on, on
+end
+-- Time passes with Ann's mod still talking (a heartbeat every 2 s), so her PC stays a friend with the mod.
+local function wait(w, seconds, story)
+    while seconds > 0 do
+        local step = math.min(2, seconds)
+        w.frames(step)
+        seconds = seconds - step
+        w.from_ann("HEARTBEAT", { st = "idle", story = story or 250, ms = 0, seg = 0, t = 6 })
+    end
+end
+
+t.test("parts: no Link Party list is read while the game joins Environment Link, nor while the mod is off", function()
+    local w = boot({ config = cfg() })
+    w.ann_says_hello()
+    w.frames(1.1)
+    t.ok(w.logged("join_pause: on, reads no Link Party list while the game joins Environment Link"))
+    local n = w.game.list_reads
+    w.game.joining = true
+    wait(w, 5)
+    t.eq(w.game.list_reads, n, "no read while the game joins")
+    t.ok(w.logged("party: the game is joining Environment Link: no Link Party list read until it is done"))
+    w.game.joining = false
+    w.frames(1.1)
+    t.ok(w.game.list_reads > n, "read again")
+    t.ok(w.logged("party: the game finished joining after %d+ s: Link Party list read again"))
+    w.keys[0x11], w.keys[0x7B] = true, true
+    w.frames(0.1)
+    w.keys[0x11], w.keys[0x7B] = false, false
+    t.eq(w.app.cfg:get("enabled"), false)
+    n = w.game.list_reads
+    w.frames(3)
+    t.eq(w.game.list_reads, n, "the kill switch stops the reads too")
+end)
+
+t.test("parts: step 6b: the re-link at once got no friend back; 6b sends the game's own invite once the story event ends",
+    function()
+    local w = boot({ config = cfg({ part_relink_later = true }) })
+    linked(w, true)
+    w.ann_says_hello()
+    w.frames(1.1)
+    t.ok(w.logged("relink_later: on, after a story drop, the lowest hunter ID sends the game's own Environment Link invite"))
+    w.game.refuse.invite = "ignore"
+    w.game.talking = true -- the story event plays
+    linked(w, false)
+    w.game.sdk.fire(fakes.LEAVE_SYNC, LEAVE_STORY)
+    wait(w, 66)
+    t.ok(w.logged("relink: stopped for this session: the game did not do it: no friend back in Environment Link after 60 s"))
+    t.ok(w.app.parts.status.relink:find("step 6b re%-links with the game's own invite"), w.app.parts.status.relink)
+    t.ok(w.logged("relink_later: Environment Link dropped %(your game left it for a story event %(leaveLinkPartySync, "
+        .. "option 1%)%); this PC sends the game's invite when the game allows a link"))
+    t.ok(w.logged("relink_later: the game says Environment Link allowed here: true, safe moment: false"))
+    t.eq(#w.game.called("reqLinkPartySyncInvite"), 0, "not while the story event plays")
+    w.game.talking = false
+    w.frames(1.1)
+    local calls = w.game.called("reqLinkPartySyncInvite")
+    t.eq(#calls, 1)
+    t.eq(calls[1].args[1], w.game.huds[2], "the game's own Link Party HUD")
+    local line = w.logged("relink_later: calling ")
+    t.ok(line and line:find("cGUINetworkRequest%.reqLinkPartySyncInvite%(app%.GUI020011 = the game's own Link Party "
+        .. "HUD %[read: the live app%.GUI020011 in app%.GUIManager, as the public ZachAR3/MH%-Wilds%-SC mod makes this "
+        .. "call %(seen working live 21%-22 Nov 2026%)%]%), static, the game makes its own callback"), line)
+    w.frames(1.1)
+    t.ok(w.logged("relink_later: the game did it: friends back in Environment Link %d+ s after the drop %(try 1%)"))
+    t.ok(w.logged("relink_later: back in Environment Link by the game's own invite %(step 6b%)"))
+    no_personal_data(w)
+end)
+
+t.test("parts: step 6b with step 6 off waits while the game allows no link here, invites once it does, and again at "
+    .. "the next drop", function()
+    local w = boot({ config = cfg({ part_relink = false, part_relink_later = true }) })
+    linked(w, true)
+    w.ann_says_hello()
+    w.frames(1.1)
+    w.game.can_sync = false
+    linked(w, false)
+    w.game.sdk.fire(fakes.LEAVE_SYNC, LEAVE_STORY)
+    w.frames(1.2)
+    t.eq(#w.sent("RELINK"), 1, "step 6 is off: 6b tells the friends why their link dropped")
+    wait(w, 30)
+    t.ok(w.logged("relink_later: the game says Environment Link allowed here: false, safe moment: true"))
+    t.eq(#w.game.called("reqLinkPartySyncInvite"), 0)
+    w.game.can_sync = true
+    w.frames(1.1)
+    t.ok(w.logged("relink_later: the game says Environment Link allowed here: true, safe moment: true"))
+    t.eq(#w.game.called("reqLinkPartySyncInvite"), 1)
+    t.eq(#w.sent("RELINK"), 2, "friends with step 6 on accept it themselves")
+    w.frames(1.1)
+    t.ok(w.logged("relink_later: the game did it: friends back in Environment Link"))
+
+    linked(w, false)
+    w.game.sdk.fire(fakes.LEAVE_SYNC, LEAVE_STORY)
+    w.frames(2.2)
+    t.eq(#w.game.called("reqLinkPartySyncInvite"), 2, "again at the next story drop")
+    wait(w, 12)
+
+    linked(w, false)
+    w.game.sdk.fire(fakes.LEAVE_SYNC, LEAVE_NONE)
+    w.frames(2.2)
+    t.ok(w.logged("relink_later: Environment Link dropped: your game left it with option 0, not a story event: 6b does "
+        .. "nothing, link by hand"))
+    linked(w, true)
+    wait(w, 12)
+    w.game.leave_flag = true
+    linked(w, false)
+    w.frames(2.2)
+    t.ok(w.logged("relink_later: Environment Link dropped %(your game's own flag _IsLeaveStoryEvent is set%)"))
+    t.eq(#w.game.called("reqLinkPartySyncInvite"), 3)
+    w.game.leave_flag = false
+    wait(w, 12)
+    linked(w, false)
+    wait(w, 8)
+    t.ok(w.logged("relink_later: Environment Link dropped and no story event was seen on this PC or from a friend: 6b "
+        .. "does nothing, link by hand"))
+    t.eq(#w.game.called("reqLinkPartySyncInvite"), 3)
+    no_personal_data(w)
+end)
+
+t.test("parts: step 6b stops for the session when the game answers its invite with an error", function()
+    local w = boot({ config = cfg({ part_relink = false, part_relink_later = true }) })
+    linked(w, true)
+    w.ann_says_hello()
+    w.frames(1.1)
+    w.game.refuse.menu = "error"
+    linked(w, false)
+    w.game.sdk.fire(fakes.LEAVE_SYNC, LEAVE_STORY)
+    w.frames(2.2)
+    t.ok(w.logged("relink_later: stopped for this session: the game raised an error"))
+    linked(w, true)
+    w.frames(2)
+    linked(w, false)
+    w.game.sdk.fire(fakes.LEAVE_SYNC, LEAVE_STORY)
+    w.frames(3)
+    t.eq(#w.game.called("reqLinkPartySyncInvite"), 1, "never again this session")
+end)
+
+t.test("parts: step 6b on a friend's PC says when the invite is there and what the game's own check says; a person "
+    .. "behind sees the invite's story point; it accepts nothing itself", function()
+    local w = boot({ high = true, config = cfg({ part_relink = false, part_relink_later = true,
+        test_characters = { HIGH_HUNTER } }) })
+    linked(w, true)
+    w.ann_says_hello()
+    w.frames(1.1)
+    w.game.join_code = 7
+    linked(w, false)
+    w.from_ann("RELINK", { st = 4 })
+    w.frames(1.2)
+    t.ok(w.logged("relink_later: Environment Link dropped %(friend %.%.%.0001's game left it for a story event%); a "
+        .. "friend sends the invite"))
+    w.game.sync_invites[ANN_HUNTER] = { password = "pw-secret", stage = 4, host = 300 }
+    w.frames(1.1)
+    t.ok(w.logged("relink_later: the game's isEnableJoinAcceptPartySync says FAKE_STORY_BEHIND %(7%); the invite's "
+        .. "story point 300, yours 250"))
+    t.ok(w.logged("relink_later: your friend's Environment Link invite is here: press Y on the game's notice, then Yes"))
+    t.eq(#w.game.calls, 0, "nothing called: the player accepts")
+    no_personal_data(w)
+end)
+
+-- A follower at mission 12 with objective 5 active; the leader (Ann) has 6 active and sends the clear of 5.
+local function world_case(opts)
+    local w = boot({ config = cfg() })
+    w.ann_says_hello()
+    w.frames(1.1)
+    local ctrl = w.game.activate(12, { 5 })
+    w.game.world_follows = false
+    w.game.states_work = opts.states_work ~= false
+    w.from_ann("OBJECTIVES", { m = 12, en = json.array({ 6 }) })
+    w.from_ann("STORY_STEP", { q = 1, k = "objective", a = json.array({ 12, 5, 1 }), ps = 250 })
+    w.frames(1.2)
+    t.ok(w.logged("follow: the game did it: recorded; your story point 250 before, 250 after"))
+    w.from_ann("STORY_STEP", { q = 2, k = "objective_state", a = json.array({ 12, 6, 1 }), ps = 250 })
+    w.frames(1.1)
+    t.no(w.logged("step 2 from peer"), "the leader's states are not used before step 7b")
+    return w, ctrl
+end
+
+t.test("parts: step 7 world check: a friend's world that does not follow gets step 7b, then follows", function()
+    local w, ctrl = world_case({})
+    wait(w, 30)
+    t.ok(w.logged("follow: world check: your world did not follow the leader's: your active objectives %(5%), the "
+        .. "leader's %(6%)%. Next way, step 7b"))
+    t.ok(w.logged("follow_states: calling MissionController%.setObjectiveState%(objective = 5, state = CLEAR %(3%)%) %[the "
+        .. "objective the leader's recorded step cleared, from peer %.%.%.0001%]"))
+    t.ok(w.logged("follow_states: calling MissionController%.setObjectiveState%(objective = 6, state = ENABLE %(1%)%) %[the "
+        .. "leader's active objectives, from peer %.%.%.0001%]"))
+    wait(w, 6)
+    t.ok(w.logged("follow: world check: your world follows the leader's: active objectives %(6%) match %(step 7b: clears "
+        .. "and states%)"))
+    t.same(ctrl.enabled, { 6 })
+    w.from_ann("STORY_STEP", { q = 3, k = "objective_state", a = json.array({ 12, 6, 3 }), ps = 250 })
+    w.from_ann("STORY_STEP", { q = 4, k = "objective_state", a = json.array({ 12, 7, 0 }), ps = 250 })
+    w.frames(1.2)
+    t.ok(w.logged("follow_states: calling MissionController%.setObjectiveState%(objective = 6, state = CLEAR %(3%)%) %[the "
+        .. "leader's own game call"))
+    t.ok(w.logged("follow: state WAIT %(0%) %(12, 7, 0%) from peer %.%.%.0001 not recorded: not a forward state"))
+    no_personal_data(w)
+end)
+
+t.test("parts: step 7 world check: when step 7b does not move the world either, following stops for the session",
+    function()
+    local w = world_case({ states_work = false })
+    wait(w, 30)
+    t.ok(w.logged("Next way, step 7b"))
+    wait(w, 31)
+    t.ok(w.logged("follow: stopped for this session: your world did not follow the leader's: your active objectives "
+        .. "%(5%), the leader's %(6%); step 7b did not move it either"))
+    t.ok(w.logged("follow: following is off for this session; the party regroups at the hunt %(step 5%)"))
+    w.from_ann("STORY_STEP", { q = 3, k = "objective", a = json.array({ 12, 8, 1 }), ps = 250 })
+    w.frames(1.2)
+    t.ok(w.logged("step 3 from peer %.%.%.0001 %(objective %(12, 8, 1%) at story 250%): refused: stopped for this session"))
+end)
+
+t.test("parts: step 7 with a person behind or ahead writes nothing, step 7b included", function()
+    local w = boot({ config = cfg() })
+    w.ann_says_hello(260)
+    w.frames(1.1)
+    local ctrl = w.game.activate(12, { 5 })
+    w.from_ann("OBJECTIVES", { m = 12, en = json.array({ 6 }) })
+    w.from_ann("STORY_STEP", { q = 1, k = "objective", a = json.array({ 12, 5, 1 }), ps = 260 })
+    wait(w, 40, 260)
+    t.ok(w.logged("step 1 from peer %.%.%.0001 %(objective %(12, 5, 1%) at story 260%): refused: your story is behind"))
+    t.same(ctrl.steps, {})
+    t.no(w.logged("world check"))
+
+    local w2, c2 = world_case({})
+    w2.game.progress = 260 -- this save moved ahead of the leader's step before the check
+    wait(w2, 30)
+    t.ok(w2.logged("follow: state CLEAR %(3%) %(12, 5, 3%) from peer %.%.%.0001 not recorded: your story point 260 is "
+        .. "not the leader's 250"))
+    t.ok(w2.logged("follow: state ENABLE %(1%) %(12, 6, 1%) from peer %.%.%.0001 not recorded: your story point 260"))
+    t.same(c2.steps, { { 12, 5, true } }, "only the step recorded at the same story point")
+    w2.from_ann("STORY_STEP", { q = 3, k = "objective", a = json.array({ 12, 6, 1 }), ps = 250 })
+    w2.frames(1.2)
+    t.ok(w2.logged("step 3 from peer %.%.%.0001 %(objective %(12, 6, 1%) at story 250%): refused: your story is ahead"))
+end)
+
+t.test("parts: step 7's leader sends its active objectives whenever they change", function()
+    local w = boot({ config = cfg({ follow_lead = true }) })
+    w.ann_says_hello()
+    w.frames(1.1)
+    local ctrl = w.game.activate(12, { 4 })
+    w.game.sdk.fire("setClearObjective", { 0, ctrl, 12, 3, 1 })
+    w.frames(1.2)
+    local out = w.sent("OBJECTIVES")
+    t.eq(#out, 1)
+    t.eq(out[1].d.m, 12)
+    t.same(out[1].d.en, { 4 })
+    w.frames(2)
+    t.eq(#w.sent("OBJECTIVES"), 1, "unchanged: not sent again")
+    ctrl.enabled = { 5 }
+    w.frames(1.1)
+    t.same(w.sent("OBJECTIVES")[2].d.en, { 5 })
 end)

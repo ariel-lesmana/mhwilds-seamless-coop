@@ -1,4 +1,4 @@
-# M2 test build (0.2.0-test6): what each part does, what it assumes, and which log line decides it
+# M2 test build (0.2.0-test7): what each part does, what it assumes, and which log line decides it
 
 Steps 3 to 7 of the plan, each a switch in the panel (Insert > Script Generated UI > Seamless Co-op > Test parts)
 with its own log prefix in `reframework/data/seamless_coop/logs/session-N.log`. Code: `src/lua/seamless_coop/features/`.
@@ -16,8 +16,8 @@ Every act needs, at the moment it would call (`features/parts.lua` `act_gate`, s
 4. every other Link Party member a Steam friend running a compatible build of the mod whose hunter ID the handshake
    proved (`features/coop.lua` `party_check`; candidates come only from Steam friends in game, `net/discovery.lua`).
 
-**Start check without opening a menu:** near the top of the log, after the `game build` line: `ready: all 43 game entries found, every feature on`,
-or `NOT READY: N of 43 game entries missing, features off: ...` with a `registry:` line per missing entry above it.
+**Start check without opening a menu:** near the top of the log, after the `game build` line: `ready: all 58 game entries found, every feature on`,
+or `NOT READY: N of 58 game entries missing, features off: ...` with a `registry:` line per missing entry above it.
 Each act switched on says once what it will do by itself (`auto_accept: on, acts by itself ...`).
 
 **Saves:** the mod never writes save files itself; seamless_net only reads the save folder to copy it at launch. What
@@ -34,7 +34,7 @@ first.
 | asked | A read-only question of the game, asked with each candidate ID; exactly one must answer yes | `[asked: the game's isRecvInviteQuest said yes for the inviter's hunter ID, no for the inviter's user ID]` |
 | learned | The player did the same thing once by hand; the mod's hook saw the game's own call and matched each argument to a role (an ID of the inviter, the empty Guid, the invite's password, quest data or stage, no callback, a Boolean's value). Saved in `reframework/data/seamless_coop/learned.json` as roles and values only, never IDs or text, so the next start acts from the first time | `[learned from your accept by hand on 2026-12-21]` |
 | read | A field of the game's own invite object, read when the call is made | `[read from the game's invite]` |
-| script | How the public [Aetherall/monster-hunter-wilds-seamless-coop](https://github.com/Aetherall/monster-hunter-wilds-seamless-coop) script (GPL-3.0, played in game on 15 Nov 2026 by its author) makes the **same** call. The call was learned from reading it; no code was copied | `[as the public ... script ... makes this call]` |
+| script | How the public [Aetherall/monster-hunter-wilds-seamless-coop](https://github.com/Aetherall/monster-hunter-wilds-seamless-coop) script (GPL-3.0) makes the **same** call. Its README says a first version was played for a day on 15 Nov 2026 by two players and that the current rewrite has not run in a game yet; which version made these calls is not stated. The public [ZachAR3/MH-Wilds-SC](https://github.com/ZachAR3/MH-Wilds-SC) mod (MIT) reports that the same invite with no callback never worked for it and that calls with no callback froze or crashed the game in its 0.5.0 and 0.5.1 (its DETAILS.md). Learned from reading both; no code was copied | `[as the public ... script ... makes this call]` |
 | leader | The values the leader's own game passed to the same story routine (step 7) | `[the leader's own game call]` |
 
 An argument that is none of these is never guessed: the act says what is missing and calls nothing.
@@ -44,6 +44,8 @@ An argument that is none of these is never guessed: the act says what is missing
 | 5 `part_auto_accept`: a friend's PC accepts a Link Party member's hunt invite | `NetworkRequestManager.acceptInviteLinkPartyQuest(Guid, Action)` **or** `Net_Party.checkAndAcceptSyncQuest(Boolean, cActiveQuestData)`, whichever the player's hand accept went through and the mod can make again | Guid: asked (`Net_Party.isRecvInviteQuest` with the inviter's hunter ID and user ID). Callback: learned, only if the game's own accept passed none (a callback the game made cannot be made by a script). Boolean: learned. Quest data: read (`Net_Party.get_InvitedQuestList` at `getRecvInviteQuestIndex(Guid)`, `_KeepQuestData`), matched to the hand call's object | Asks and logs which ID the invite is under, then `Missing: the accept call itself`. **The first invite is accepted by hand** |
 | 6 `part_relink`, the PC whose game left Environment Link for a story event (the lowest hunter ID if several did): invites the party back | `NetworkRequestManager.inviteLinkPartySync(Guid, FieldDef.STAGE, Action)` | Guid: the empty Guid (whole party), script or learned. Stage: read (own `Net_UserInfo.get_FieldId`). Callback: none, script or learned | Acts from the first drop |
 | 6, every other PC (told over the side channel, `RELINK`): accepts the invite of any friend who left, whoever told it first or last | `NetworkRequestManager.acceptInviteLinkPartySync(Guid, Action, String, Boolean)` | Guid: asked (`Net_Party.isRecvInviteSync`). Callback none, String = the invite's `_Password` (read), Boolean false: script, or learned from a hand accept | Acts from the first drop |
+| 6b `part_relink_later`, the lowest hunter ID of this PC and the friends a story drop took out: the game's own menu invite at the next moment the game allows a link | `cGUINetworkRequest.reqLinkPartySyncInvite(GUI020011)`, static | The Link Party HUD: read (the live `app.GUI020011` in `GUIManager._AllGUI`), as ZachAR3/MH-Wilds-SC makes this call (seen working there live on 21-22 Nov 2026, 3 of 3 joins). The game makes its own callback | Acts from the first drop |
+| 7b `part_follow_states`, a follower whose world did not follow a recorded step | `MissionController.setObjectiveState(Int32, OBJECTIVE_STATE)` | Objective and state: leader (its own `setObjectiveState` calls), or the leader's active objectives (`getEnableObjectiveIdList`, sent as `OBJECTIVES`). ENABLE, SKIP and CLEAR only | Acts once the world check finds a difference |
 | 7 `part_follow_story`, a follower at the same story point (the leader's PC ticks "leads": it only sends, never records) | `MissionController.setClearObjective(MissionIDList.ID, Int32, Boolean)`, `MissionController.setMissionClear()` | Values: leader. Instance: asked (`MissionManager.getEnableMissionController(mission)`; none = not in the same mission, step refused) | Acts from the first step |
 
 What the game did, checked after each call: step 5, the invite is no longer listed within 30 s (and whether this PC
@@ -59,7 +61,10 @@ step 7, the call raised no error and the story point did not go down.
 | 4 Research probe | `part_probe`, off | Probe 0.1.5 hooks resolve on 26623353 | trace `start` record with `hooks_ok` near 426 | many `hook_failed` |
 | 5 Join the hunt | `part_auto_accept`, off | `Net_Party.addQuestInviteNotify(Net_UserInfo, MissionIDList.ID)` fires on the friend's PC when the invite arrives (the inviter at your story point, or moved on from it in the last 2 minutes: accepting a story hunt moves the story on, 250 to 300 in run 1); a hand accept goes through one of the two hooked calls without a game-made callback | `auto_accept: learned from your accept by hand: ...`, then on the next invite `auto_accept: calling ...` and `the game did it: the invite for mission M is taken` | no `invite from` line when an invite arrives; `cannot make that call` for both calls; `stopped for this session` |
 | 6 Stay linked | `part_relink`, off | Starting a story mission makes the game call `leaveLinkPartySync(Boolean, PARTY_SYNC_OPTION.LEAVE_StoryEvent)` on at least one PC (design f1 §1; experiment E1 never run) | `relink: the game left Environment Link (option 1): told N friend(s)`, then `calling ...inviteLinkPartySync` on one PC, `calling ...acceptInviteLinkPartySync` on the others, `the game did it` | no line while the link visibly drops; `stopped for this session ... the party regroups at the hunt (step 5)` |
+| Join pause | `part_join_pause`, on | Reading the Link Party list through REFramework objects while the game joins Environment Link can crash the game (ZachAR3/MH-Wilds-SC DETAILS.md: crashes during joins until it stopped such reads; 8 joins, 0 crashes after) | `party: the game is joining Environment Link: no Link Party list read until it is done`, then `finished joining after N s` | a crash during a join anyway (raw memory reads, as ZachAR3 does, are not built). The kill switch also stops these reads |
+| 6b Re-link later | `part_relink_later`, off | Environment Link is allowed again at some later moment of the mission (`MissionManager.getCanPartySyncInfoInCurrentStage()` true; probe 0.1.4 read it false at the title on 26623353), and the game's menu invite works from a script as in ZachAR3 | `relink_later: Environment Link dropped (...)`, `the game says Environment Link allowed here: true`, `calling cGUINetworkRequest.reqLinkPartySyncInvite`, then `the game did it: friends back in Environment Link N s after the drop` | `allowed here: false` for the whole mission; `stopped for this session`; friends never back after 3 tries. Accepts stay by hand (Y) unless step 6 is on there: opening the join window from a script crashed both games in ZachAR3 |
 | 7 Follow the story | `part_follow_story`, off; "leads" off | Story steps show up as `setClearObjective` / `setMissionClear` calls, the same on every PC for the same step | leader: `follow: your game recorded objective (...)`; follower: `calling MissionController.setClearObjective(...)` then `recorded; your story point A before, B after` | steps `refused`, `no active mission`, or the story point going down |
+| 7 World check, 7b | world check with step 7; `part_follow_states`, on | After a recorded step the follower's active objectives (`getEnableObjectiveIdList`) should match the leader's within 30 s | `follow: world check: your world follows the leader's: active objectives (...) match` | `your world did not follow the leader's`, then 7b `calling MissionController.setObjectiveState`; still different: `following is off for this session; the party regroups at the hunt (step 5)` |
 
 ## Step 7 gates (all must hold, `features/follow_story.lua` `gate`)
 
@@ -82,4 +87,11 @@ step 7, the call raised no error and the story point did not go down.
 - On whose PC `leaveLinkPartySync(LEAVE_StoryEvent)` fires (E1), and whether a re-invite right after a story event is
   refused (D3 fallback: the party regroups at the hunt).
 - Whether recording a leader's objective on a same-point follower moves the follower's world with it (E5).
+- Whether Environment Link is allowed again later in a story mission (`allowed here: true` after a drop), and whether
+  the game's menu invite from a script brings friends back on this build (6b).
+- Whether a follower's active objectives differ from the leader's after a recorded step (world check), and whether
+  `setObjectiveState` moves them (7b). `MissionController.ReqMissionRestoreFSM()` (no arguments, effect not known) is
+  the next candidate, not built.
+- What `isEnableJoinAcceptPartySync` and the invite's `_HostProgress` say for a person behind or ahead: logged only,
+  nothing decides on them yet.
 - Rung 4's probe trace stays the record of every call either way: switch the probe on during a first try.

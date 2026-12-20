@@ -14,6 +14,11 @@ M.features = {
     relink = { label = "Step 6: Environment Link dropped" },
     follow_story = { label = "Step 7: follow the leader's story" },
     acts = { label = "Steps 5 and 6: making the game calls" },
+    relink_later = { label = "Step 6b: the game's own Environment Link invite, where it allows a link" },
+    join_guard = { label = "No member reads while the game joins" },
+    link_checks = { label = "Environment Link checks (read only, for the log)" },
+    world_check = { label = "Step 7: does your world follow (read only)" },
+    follow_states = { label = "Step 7b: objective states" },
 }
 
 -- Methods named without their parameter list resolve by name (first overload). Their parameter types are checked and
@@ -123,6 +128,51 @@ M.entries = {
       feature = "relink" },
     { id = "Net_UserInfo.get_FieldId", kind = "method", type = "app.Net_UserInfo", sig = "get_FieldId()",
       feature = "relink" },
+
+    -- build 6, step 6b: where the game itself allows Environment Link now. The game switches it per mission and stage
+    -- (MissionManager.setPartySyncInfo, docs/re/run1-analysis.md §4); probe 0.1.4 read it on build 26623353 at the
+    -- title ("canPartySyncHere": false).
+    { id = "MissionManager.getCanPartySyncInfoInCurrentStage", kind = "method", type = "app.MissionManager",
+      sig = "getCanPartySyncInfoInCurrentStage()", feature = "relink_later" },
+    -- step 6b's invite: the game's own menu request "invite my Link Party to my environment", called with the game's
+    -- live Link Party HUD as the game's menu does; it makes its own callback. Learned from ZachAR3/MH-Wilds-SC (MIT),
+    -- which saw it work live on 21-22 Nov 2026 (3 of 3 joins); not in our signatures.log, so the start check decides.
+    { id = "cGUINetworkRequest.reqLinkPartySyncInvite", kind = "method", type = "app.cGUINetworkRequest",
+      sig = "reqLinkPartySyncInvite", feature = "relink_later" },
+    { id = "GUIManager", kind = "type", type = "app.GUIManager", feature = "relink_later" },
+    { id = "GUIManager._AllGUI", kind = "field", type = "app.GUIManager", name = "_AllGUI", feature = "relink_later" },
+    { id = "GUI020011", kind = "type", type = "app.GUI020011", feature = "relink_later" },
+
+    -- build 6: the game's own flags that it is joining Environment Link (signatures.log; probe 0.1.4 read
+    -- "syncJoining" on 26623353). While one is set the mod reads no member list: ZachAR3/MH-Wilds-SC traced game
+    -- crashes in joins to a mod reading those lists (its docs/DETAILS.md, 22 Nov 2026).
+    { id = "Net_Party.get_IsJoiningSync", kind = "method", type = "app.Net_Party", sig = "get_IsJoiningSync()",
+      feature = "join_guard" },
+    { id = "Net_Party.get_IsJoiningSyncToLoad", kind = "method", type = "app.Net_Party", sig = "get_IsJoiningSyncToLoad()",
+      feature = "join_guard" },
+    -- build 6, read only for the log: the game's own flag that it left Environment Link for a story event (probe 0.1.4
+    -- read it on 26623353: "syncLeaveStoryEvent"), and the game's own question whether this PC may accept a link
+    -- invite (signatures.log: returns app.NETWORK_ERROR_CODE)
+    { id = "Net_Party._IsLeaveStoryEvent", kind = "field", type = "app.Net_Party", name = "_IsLeaveStoryEvent",
+      feature = "link_checks" },
+    { id = "Net_Party.isEnableJoinAcceptPartySync", kind = "method", type = "app.Net_Party",
+      sig = "isEnableJoinAcceptPartySync(System.Guid)", feature = "link_checks" },
+
+    -- build 6, step 7: what is active and cleared in a mission on this PC (read only), compared with the leader's
+    { id = "MissionController.getEnableObjectiveIdList", kind = "method", type = "app.MissionController",
+      sig = "getEnableObjectiveIdList()", feature = "world_check" },
+    { id = "MissionController.getClearObjectiveList", kind = "method", type = "app.MissionController",
+      sig = "getClearObjectiveList()", feature = "world_check" },
+    -- step 7b: the game's own objective state routine (run 1: called as often as setClearObjective), forward states only
+    { id = "MissionController.setObjectiveState", kind = "method", type = "app.MissionController",
+      sig = "setObjectiveState(System.Int32, app.MissionController.OBJECTIVE_STATE)",
+      params = { "System.Int32", "app.MissionController.OBJECTIVE_STATE" }, feature = "follow_states" },
+    { id = "OBJECTIVE_STATE.ENABLE", kind = "enum", type = "app.MissionController.OBJECTIVE_STATE", name = "ENABLE",
+      feature = "follow_states" },
+    { id = "OBJECTIVE_STATE.SKIP", kind = "enum", type = "app.MissionController.OBJECTIVE_STATE", name = "SKIP",
+      feature = "follow_states" },
+    { id = "OBJECTIVE_STATE.CLEAR", kind = "enum", type = "app.MissionController.OBJECTIVE_STATE", name = "CLEAR",
+      feature = "follow_states" },
 }
 
 return M

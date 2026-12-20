@@ -265,6 +265,9 @@ function M.start(env)
     if app.party then
         local last_sig, next_refresh = nil, 0
         sched:every("party", 1.0, function(now)
+            -- No Link Party list read while the mod is off, nor while the game joins Environment Link
+            -- (features/parts.lua P.join_wait: a public mod traced game crashes in joins to such reads).
+            if not cfg:get("enabled") or app.parts.join_wait(now) then return end
             local members = app.party.members() or {}
             app.members = members
             for _, m in ipairs(members) do

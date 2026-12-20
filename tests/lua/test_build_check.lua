@@ -104,15 +104,16 @@ t.test("build_check: the real registry is well formed", function()
 end)
 
 -- The fake game names leaveLinkPartySync as build 26623353 does: only as Net_Party's explicit interface method.
-t.test("build_check: all 43 entries resolve on a game shaped like build 26623353, steps 5 to 7 included", function()
+t.test("build_check: all 58 entries resolve on a game shaped like build 26623353, steps 5 to 7 and 6b included", function()
     local fakes = require("fakes.reframework")
     local sdk_env = require("seamless_coop.game.sdk_env")
     local real = require("seamless_coop.compat.registry")
     local game = fakes.game()
     local r = build_check.resolve(real, sdk_env.new(game.sdk))
-    t.eq(#real.entries, 43)
+    t.eq(#real.entries, 58)
     t.eq(#r.failures, 0, r.failures[1] and r.failures[1].reason)
     t.ok(build_check.decide(real, r, "unverified").features.relink.on)
+    t.ok(build_check.decide(real, r, "unverified").features.relink_later.on)
     t.eq(r.resolved["Net_Party.leaveLinkPartySync"]:get_name(), fakes.LEAVE_SYNC)
     t.eq(sdk_env.new(game.sdk).find_method(game.sdk.find_type_definition("app.Net_Party"), "leaveLinkPartySync"), nil,
         "the short name is gone on this build")
