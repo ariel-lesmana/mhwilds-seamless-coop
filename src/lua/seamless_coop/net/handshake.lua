@@ -240,6 +240,9 @@ function Link:on_packet(from, data, now)
     elseif p.state ~= "compatible" then
         self.stats.not_ready = self.stats.not_ready + 1
     elseif msg.t == "HEARTBEAT" then
+        -- The story point it came from and when it moved (step 5: the hunt the leader accepts moves its story on).
+        local was = (p.remote_state and p.remote_state.story) or (p.hello and p.hello.story)
+        if was and was ~= d.story then p.story_was, p.story_moved = was, now end
         p.remote_state = { st = d.st, story = d.story, ms = d.ms, seg = d.seg }
         emit(self, "peer_heartbeat", p)
     else

@@ -29,6 +29,7 @@ M.DEFAULTS = {
     part_auto_accept = false,  -- step 5: accept the leader's hunt invite by itself (features/parts.lua, acts.lua)
     part_relink = false,       -- step 6: invite and accept again when a story event drops Environment Link
     part_follow_story = false, -- step 7: follow the leader's story through the game's routines, forward only
+    follow_lead = false,       -- step 7: this PC leads (sends its story steps, never records a friend's)
     test_characters = {},      -- hunter IDs marked in the panel as test characters (steps 5 to 7 act only on these)
 }
 
@@ -58,6 +59,7 @@ local RULES = {
     part_auto_accept = { type = "boolean" },
     part_relink = { type = "boolean" },
     part_follow_story = { type = "boolean" },
+    follow_lead = { type = "boolean" },
     test_characters = { list = "^%x%x%x%x%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x$", max = 3 },
 }
 

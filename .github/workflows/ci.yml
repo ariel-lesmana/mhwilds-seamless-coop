@@ -77,7 +77,8 @@ jobs:
           cat > notes.md <<'EOF'
           **Test build for the steps 2 to 7 test.** Co-op is not shown to work yet: no two PCs have run it.
           Steps 5 to 7 act by themselves when switched on (all off by default): accept the hunt a friend posts,
-          re-link Environment Link after a story event, follow the leader's story. Each call is made only with every
+          re-link Environment Link after a story event, follow the leader's story (only the leader's PC ticks "this PC
+          leads": it sends its story steps and records none, the others record them). Each call is made only with every
           argument established in the running game (asked of the game, learned from the same action done once by
           hand, read from the game's own invite, or as a public script for this game makes that call), and each act
           writes in the log what it calls and how, then what the game did. One failed call stops that act until the
@@ -95,7 +96,8 @@ jobs:
             `powershell -ExecutionPolicy Bypass -File install-mod.ps1`. It copies your saves to a dated folder in
             Documents and checks the copy first.
           - After a test: `collect-logs.ps1` the same way (zip on the Desktop, names and Steam IDs taken out), then
-            `remove-mod.ps1` before normal online play.
+            `remove-mod.ps1` before normal online play. It moves the mod's settings and what it learned away too:
+            after a new install, tick the steps again and accept the first hunt invite by hand again.
           - Private Link Party of friends who each own the game, on test characters only. Read the Risk statement
             in the README first.
 

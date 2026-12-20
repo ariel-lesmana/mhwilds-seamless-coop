@@ -1,4 +1,4 @@
-# M2 test build (0.2.0-test5): what each part does, what it assumes, and which log line decides it
+# M2 test build (0.2.0-test6): what each part does, what it assumes, and which log line decides it
 
 Steps 3 to 7 of the plan, each a switch in the panel (Insert > Script Generated UI > Seamless Co-op > Test parts)
 with its own log prefix in `reframework/data/seamless_coop/logs/session-N.log`. Code: `src/lua/seamless_coop/features/`.
@@ -42,9 +42,9 @@ An argument that is none of these is never guessed: the act says what is missing
 | Step, switch | Call (build 26623353, `logs/signatures.log`) | Arguments and how | Before any hand call |
 |---|---|---|---|
 | 5 `part_auto_accept`: a friend's PC accepts a Link Party member's hunt invite | `NetworkRequestManager.acceptInviteLinkPartyQuest(Guid, Action)` **or** `Net_Party.checkAndAcceptSyncQuest(Boolean, cActiveQuestData)`, whichever the player's hand accept went through and the mod can make again | Guid: asked (`Net_Party.isRecvInviteQuest` with the inviter's hunter ID and user ID). Callback: learned, only if the game's own accept passed none (a callback the game made cannot be made by a script). Boolean: learned. Quest data: read (`Net_Party.get_InvitedQuestList` at `getRecvInviteQuestIndex(Guid)`, `_KeepQuestData`), matched to the hand call's object | Asks and logs which ID the invite is under, then `Missing: the accept call itself`. **The first invite is accepted by hand** |
-| 6 `part_relink`, the PC whose game left Environment Link for a story event (the lower hunter ID if both did): invites the party back | `NetworkRequestManager.inviteLinkPartySync(Guid, FieldDef.STAGE, Action)` | Guid: the empty Guid (whole party), script or learned. Stage: read (own `Net_UserInfo.get_FieldId`). Callback: none, script or learned | Acts from the first drop |
-| 6, every other PC (told over the side channel, `RELINK`): accepts that invite | `NetworkRequestManager.acceptInviteLinkPartySync(Guid, Action, String, Boolean)` | Guid: asked (`Net_Party.isRecvInviteSync`). Callback none, String = the invite's `_Password` (read), Boolean false: script, or learned from a hand accept | Acts from the first drop |
-| 7 `part_follow_story`, a follower at the same story point | `MissionController.setClearObjective(MissionIDList.ID, Int32, Boolean)`, `MissionController.setMissionClear()` | Values: leader. Instance: asked (`MissionManager.getEnableMissionController(mission)`; none = not in the same mission, step refused) | Acts from the first step |
+| 6 `part_relink`, the PC whose game left Environment Link for a story event (the lowest hunter ID if several did): invites the party back | `NetworkRequestManager.inviteLinkPartySync(Guid, FieldDef.STAGE, Action)` | Guid: the empty Guid (whole party), script or learned. Stage: read (own `Net_UserInfo.get_FieldId`). Callback: none, script or learned | Acts from the first drop |
+| 6, every other PC (told over the side channel, `RELINK`): accepts the invite of any friend who left, whoever told it first or last | `NetworkRequestManager.acceptInviteLinkPartySync(Guid, Action, String, Boolean)` | Guid: asked (`Net_Party.isRecvInviteSync`). Callback none, String = the invite's `_Password` (read), Boolean false: script, or learned from a hand accept | Acts from the first drop |
+| 7 `part_follow_story`, a follower at the same story point (the leader's PC ticks "leads": it only sends, never records) | `MissionController.setClearObjective(MissionIDList.ID, Int32, Boolean)`, `MissionController.setMissionClear()` | Values: leader. Instance: asked (`MissionManager.getEnableMissionController(mission)`; none = not in the same mission, step refused) | Acts from the first step |
 
 What the game did, checked after each call: step 5, the invite is no longer listed within 30 s (and whether this PC
 shows "in a quest"); step 6, a friend (inviter) or this PC (accepter) shows Environment Link within 60 s or 30 s;
@@ -57,9 +57,9 @@ step 7, the call raised no error and the story point did not go down.
 | 3 Find modded friends | `part_link`, on | The member's `OnlineId` equals their Steam display name (else the one-left-over pairing, two players only) | `link: N of N Link Party member(s) modded and compatible` on every PC | `0 matched by name` with 3 or 4 players; peers stuck `pending` |
 | 4 Signatures | `part_signatures`, on | REFramework's type database lists the 5 types' methods at the title | `signatures: 5 of 5 types read ...` | types `not found` |
 | 4 Research probe | `part_probe`, off | Probe 0.1.5 hooks resolve on 26623353 | trace `start` record with `hooks_ok` near 426 | many `hook_failed` |
-| 5 Join the hunt | `part_auto_accept`, off | `Net_Party.addQuestInviteNotify(Net_UserInfo, MissionIDList.ID)` fires on the friend's PC when the invite arrives; a hand accept goes through one of the two hooked calls without a game-made callback | `auto_accept: learned from your accept by hand: ...`, then on the next invite `auto_accept: calling ...` and `the game did it: the invite for mission M is taken` | no `invite from` line when an invite arrives; `cannot make that call` for both calls; `stopped for this session` |
+| 5 Join the hunt | `part_auto_accept`, off | `Net_Party.addQuestInviteNotify(Net_UserInfo, MissionIDList.ID)` fires on the friend's PC when the invite arrives (the inviter at your story point, or moved on from it in the last 2 minutes: accepting a story hunt moves the story on, 250 to 300 in run 1); a hand accept goes through one of the two hooked calls without a game-made callback | `auto_accept: learned from your accept by hand: ...`, then on the next invite `auto_accept: calling ...` and `the game did it: the invite for mission M is taken` | no `invite from` line when an invite arrives; `cannot make that call` for both calls; `stopped for this session` |
 | 6 Stay linked | `part_relink`, off | Starting a story mission makes the game call `leaveLinkPartySync(Boolean, PARTY_SYNC_OPTION.LEAVE_StoryEvent)` on at least one PC (design f1 §1; experiment E1 never run) | `relink: the game left Environment Link (option 1): told N friend(s)`, then `calling ...inviteLinkPartySync` on one PC, `calling ...acceptInviteLinkPartySync` on the others, `the game did it` | no line while the link visibly drops; `stopped for this session ... the party regroups at the hunt (step 5)` |
-| 7 Follow the story | `part_follow_story`, off | Story steps show up as `setClearObjective` / `setMissionClear` calls, the same on every PC for the same step | leader: `follow: your game recorded objective (...)`; follower: `calling MissionController.setClearObjective(...)` then `recorded; your story point A before, B after` | steps `refused`, `no active mission`, or the story point going down |
+| 7 Follow the story | `part_follow_story`, off; "leads" off | Story steps show up as `setClearObjective` / `setMissionClear` calls, the same on every PC for the same step | leader: `follow: your game recorded objective (...)`; follower: `calling MissionController.setClearObjective(...)` then `recorded; your story point A before, B after` | steps `refused`, `no active mission`, or the story point going down |
 
 ## Step 7 gates (all must hold, `features/follow_story.lua` `gate`)
 
@@ -67,8 +67,10 @@ step 7, the call raised no error and the story point did not go down.
 2. Own hunter ID known (in a Link Party) and **marked as a test character** in the panel. Unmarked: refused.
 3. **This launch's save backup confirmed on disk** (as above).
 4. Party check above.
-5. Own story point known; the leader's step was taken at the **same** story point. Ahead: never written (P1).
-   Behind: refused (catching up, design R10, is not built; window 0).
+5. Own story point known; the leader's step was taken at the **same** story point, checked when it arrives and again
+   just before the call. Ahead: never written (P1). Behind: refused (catching up, design R10, is not built; window 0).
+   One leader: only the PC with "leads" ticked sends its steps and it records none; a follower records only the first
+   leader it hears from this session.
 6. Steps wait for a safe moment (no story conversation, no cutscene); unknown counts as not safe.
 7. P1 watch: if the story point ever goes down while step 7 is on, it stops for the session and drops its queue.
    There is no rollback code at all.

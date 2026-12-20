@@ -10,7 +10,7 @@ Play Monster Hunter Wilds' **main story together from the first step of every st
 fight small monsters and watch story cutscenes as one party, instead of soloing to each quest's cutscene and regrouping
 through SOS.
 
-> **Status: test build 0.2.0-test5.** Co-op is not shown to work yet: no two PCs have run these steps. The groundwork
+> **Status: test build 0.2.0-test6.** Co-op is not shown to work yet: no two PCs have run these steps. The groundwork
 > is done: the in-game panel, build checks, save backups at launch (read back and compared), and a private Steam side
 > channel through which modded party members recognise each other. Steps 5 to 7 (join the leader's hunt, stay linked,
 > follow the story) act by themselves when switched on, only with each call's arguments established in the running

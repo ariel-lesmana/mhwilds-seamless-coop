@@ -52,6 +52,21 @@ t.test("coop: step 5 accepts only a modded friend's invite at the same story poi
     t.eq(why, "member 2 is lost")
 end)
 
+t.test("coop: step 5 takes the story jump the leader's own hunt causes, only when it just moved from your point", function()
+    local a = peer(HA, "compatible", 300)
+    a.story_was, a.story_moved = 250, 100
+    local ctx = { members = party(2), peers = { a = a }, own_story = 250, safe = true, now = 101 }
+    t.eq(coop.decide_invite(ctx, { hunter = HA }), "accept", "invite right after the leader's story moved 250 to 300")
+    ctx.now = 100 + coop.HUNT_JUMP_S + 1
+    local v, why = coop.decide_invite(ctx, { hunter = HA })
+    t.eq(v, "refuse", "moved on long ago")
+    t.eq(why, "not at the same story point (yours 250, theirs 300)")
+    ctx.now, a.story_was = 101, 200
+    t.eq(coop.decide_invite(ctx, { hunter = HA }), "refuse", "came from another point")
+    a.story_was, ctx.own_story = 250, 350
+    t.eq(coop.decide_invite(ctx, { hunter = HA }), "refuse", "you are ahead")
+end)
+
 t.test("coop: a peer's story point comes from its heartbeat, else its HELLO", function()
     t.eq(coop.peer_story(peer(HA, "compatible", 300)), 300)
     t.eq(coop.peer_story(peer(HA)), 250)

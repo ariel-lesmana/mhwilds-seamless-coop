@@ -53,6 +53,7 @@ $commit = (& git -C $repo rev-parse --short HEAD 2>$null)
     'Steps 5 to 7 act by themselves (off by default): join the hunt a friend posts, re-link Environment Link after'
     'a story event, follow the leader story. Only on a character marked as a test character in the panel, only after'
     'this launch save copy is confirmed, only when every other Link Party member is a Steam friend running the mod.'
+    'Step 7: only the leader PC ticks "this PC leads"; it sends its story steps and records none, the others record.'
     'Each act writes in the log what it calls and how each argument was found, then what the game did.'
     'Saves: the mod never writes save files itself; it copies the save folder at launch. What steps 5 to 7 make the'
     'game do (a hunt joined, a story step recorded) the game saves as your own play. The game also rewrites both save'

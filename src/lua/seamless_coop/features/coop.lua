@@ -40,8 +40,13 @@ function M.peer_story(p)
     return nil
 end
 
+-- Step 5: accepting a story hunt moves the inviter's story point on in the same moment the invite goes out (run 1:
+-- 250 to 300 at the Quematrice gate, docs/re/run1-analysis.md §3). An inviter who moved from your point this
+-- recently still counts as at your point.
+M.HUNT_JUMP_S = 120
+
 -- Step 5: the game noted a quest invite from the member with hunter ID `invite.hunter`.
--- ctx = { members, peers, own_story, safe = true | false | nil (unknown) }.
+-- ctx = { members, peers, own_story, safe = true | false | nil (unknown), now }.
 -- Returns "accept" | "wait" | "refuse", reason.
 function M.decide_invite(ctx, invite)
     local ok, why = M.party_check(ctx.members, ctx.peers)
@@ -50,7 +55,9 @@ function M.decide_invite(ctx, invite)
     if not p then return "refuse", "the invite is not from a Link Party member with the mod" end
     local theirs = M.peer_story(p)
     if not theirs or not ctx.own_story or ctx.own_story < 0 then return "refuse", "story point unknown" end
-    if theirs ~= ctx.own_story then
+    local hunt_jump = theirs > ctx.own_story and p.story_was == ctx.own_story and p.story_moved and ctx.now
+        and ctx.now - p.story_moved <= M.HUNT_JUMP_S
+    if theirs ~= ctx.own_story and not hunt_jump then
         return "refuse", string.format("not at the same story point (yours %d, theirs %d)", ctx.own_story, theirs)
     end
     if ctx.safe == false then return "wait", "in a conversation or cutscene" end

@@ -1,7 +1,7 @@
 -- Version constants shared by the mod, the handshake and the build gate.
 local M = {}
 
-M.mod = "0.2.0-test5"
+M.mod = "0.2.0-test6"
 
 -- Side-channel protocol version. Bump on any incompatible message change.
 M.protocol = 2

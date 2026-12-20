@@ -96,6 +96,10 @@ local function draw_parts(app, imgui)
         if not P.available(name) or status:find("^cannot") or status:find("^stopped") then color = RED end
         if status:find("^refused") then color = YELLOW end
         imgui.text_colored("    " .. status, color)
+        if name == "follow_story" then
+            local lchanged, lead = imgui.checkbox(parts_mod.LEAD_LABEL, app.cfg:get("follow_lead"))
+            if lchanged then app.actions.set_lead(lead) end
+        end
         local act = P.acts[name]
         if act and act.stopped then
             imgui.text_colored("    Stopped for this session: " .. act.stopped, RED)

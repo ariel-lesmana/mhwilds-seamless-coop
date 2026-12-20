@@ -14,6 +14,9 @@ local ANN_USER = "0000aaaa-0001-0002-0304-05060708090a"
 local MY_HUNTER = "00000001-0001-0001-0101-010101010101"
 local BOB_ID = "76561198000000002"
 local BOB_HUNTER = "0b0b0b0b-0001-0002-0304-05060708090a"
+local CID_ID = "76561198000000003"
+local CID_HUNTER = "0c0c0c0c-0001-0002-0304-05060708090a"
+local HIGH_HUNTER = "0d000000-0001-0001-0101-010101010101" -- boot({ high = true }): this PC has the highest hunter ID
 local LEARNED = "seamless_coop/learned.json"
 local ACCEPT_QUEST = { method = "NRM.acceptInviteLinkPartyQuest", args = { "inviter.hunter", "none" }, on = "2026-12-21" }
 
@@ -21,7 +24,8 @@ local function boot(opts)
     opts = opts or {}
     package.loaded["seamless_coop.main"] = nil
     local main = require("seamless_coop.main")
-    local me = { valid = true, self = true, hunter = fakes.guid(1, 1, 1, { 1, 1, 1, 1, 1, 1, 1, 1 }), name = "Me",
+    local me = { valid = true, self = true, name = "Me",
+                 hunter = fakes.guid(opts.high and 0x0d000000 or 1, 1, 1, { 1, 1, 1, 1, 1, 1, 1, 1 }),
                  pl_name = "Testy", platform = 5, index = 0, progress = 250 }
     me.user, me.stage = fakes.guid(0x11, 1, 1, { 1, 1, 1, 1, 1, 1, 1, 1 }), 4
     local ann = { valid = true, self = false, hunter = fakes.guid(0x0a1b2c3d, 1, 2, { 3, 4, 5, 6, 7, 8, 9, 10 }),
@@ -31,9 +35,16 @@ local function boot(opts)
                   user = fakes.guid(0xbbbb, 1, 2, { 3, 4, 5, 6, 7, 8, 9, 10 }),
                   name = "Bob", pl_name = "BobHunter", platform = 5, index = 2, progress = 250 }
     local list, friends = { me, ann }, { { id = ANN_ID, name = "Ann" } }
-    if opts.bob then
+    local cid = { valid = true, self = false, hunter = fakes.guid(0x0c0c0c0c, 1, 2, { 3, 4, 5, 6, 7, 8, 9, 10 }),
+                  user = fakes.guid(0xcccc, 1, 2, { 3, 4, 5, 6, 7, 8, 9, 10 }),
+                  name = "Cid", pl_name = "CidHunter", platform = 5, index = 3, progress = 250 }
+    if opts.bob or opts.cid then
         list[3] = bob
         friends[2] = { id = BOB_ID, name = "Bob" }
+    end
+    if opts.cid then
+        list[4] = cid
+        friends[3] = { id = CID_ID, name = "Cid" }
     end
     local probe = { on = false, calls = {} }
     probe.api = {
@@ -42,7 +53,7 @@ local function boot(opts)
     }
     local w = {
         store = fakes.data_store(), game = fakes.game({ members = list }), re = fakes.re(), imgui = fakes.imgui(),
-        c = t.clock(10), keys = {}, probe = probe, me = me, ann = ann, bob = bob, seq = 1,
+        c = t.clock(10), keys = {}, probe = probe, me = me, ann = ann, bob = bob, cid = cid, seq = 1,
         net = fakes.net({ friends = friends, backup = opts.backup }),
     }
     if opts.config then w.store.files["seamless_coop/config.json"] = opts.config end
@@ -74,6 +85,11 @@ local function boot(opts)
     function w.bob_says_hello()
         w.from_ann("HELLO", { mod = version.mod, proto = protocol.VERSION, build = 24705561, ref = "x",
                               hunter = BOB_HUNTER, story = 250, caps = json.array({ "party" }), t = 5 }, BOB_ID)
+        w.frames(0.3)
+    end
+    function w.cid_says_hello()
+        w.from_ann("HELLO", { mod = version.mod, proto = protocol.VERSION, build = 24705561, ref = "x",
+                              hunter = CID_HUNTER, story = 250, caps = json.array({ "party" }), t = 5 }, CID_ID)
         w.frames(0.3)
     end
     function w.count(pattern)
@@ -108,8 +124,8 @@ end
 
 local function no_personal_data(w)
     for _, line in ipairs(w.app.log:lines()) do
-        for _, bad in ipairs({ "Ann", "Bob", "Testy", ANN_ID, ANN_HUNTER, ANN_USER, MY_HUNTER, BOB_ID, BOB_HUNTER,
-                               "pw-secret" }) do
+        for _, bad in ipairs({ "Ann", "Bob", "Cid", "Testy", ANN_ID, ANN_HUNTER, ANN_USER, MY_HUNTER, BOB_ID,
+                               BOB_HUNTER, CID_ID, CID_HUNTER, HIGH_HUNTER, "pw-secret" }) do
             t.no(line:find(bad, 1, true), line)
         end
     end
@@ -321,6 +337,27 @@ t.test("parts: step 5 never accepts an invite the player answered or the leader 
     t.eq(#w.game.calls, 0)
 end)
 
+t.test("parts: step 5 joins the story hunt whose acceptance just moved the leader's story on (250 to 300)", function()
+    local w = boot({ config = cfg(), learned = { auto_accept = ACCEPT_QUEST } })
+    w.ann_says_hello(250)
+    w.frames(1.1)
+    -- run 1: accepting the Quematrice hunt took the story from 250 to 300 in the same frame the invite went out
+    w.from_ann("HEARTBEAT", { st = "quest", story = 300, ms = 0, seg = 0, t = 6 })
+    w.frames(0.2)
+    invite(w, ANN_HUNTER, 12)
+    t.eq(#w.game.called("acceptInviteLinkPartyQuest"), 1, "accepted")
+    t.no(w.logged("not at the same story point"))
+
+    -- a leader who was never at your point (or moved on long ago) is not followed into a hunt
+    local w2 = boot({ config = cfg(), learned = { auto_accept = ACCEPT_QUEST } })
+    w2.ann_says_hello(300)
+    w2.frames(1.1)
+    invite(w2, ANN_HUNTER, 12)
+    t.ok(w2.logged("mission 12: not accepting: not at the same story point %(yours 250, theirs 300%)"))
+    t.eq(#w2.game.calls, 0)
+    no_personal_data(w)
+end)
+
 t.test("parts: step 5 cannot learn a hand accept that passes the game's own callback; checkAndAcceptSyncQuest it can", function()
     local w = boot({ config = cfg() })
     w.ann_says_hello()
@@ -397,8 +434,8 @@ t.test("parts: step 6 on a friend's drop waits for their invite, asks its ID and
     w.frames(1.1)
     w.from_ann("RELINK", { st = 4 })
     w.frames(0.2)
-    t.ok(w.logged("relink: friend %.%.%.0001 left Environment Link for a story event: accepting their Environment "
-        .. "Link invite when it comes %(up to 120 s%)"))
+    t.ok(w.logged("relink: friend %.%.%.0001 left Environment Link for a story event: accepting an Environment "
+        .. "Link invite from them when it comes %(up to 120 s%)"))
     w.frames(5)
     t.eq(#w.game.calls, 0, "no invite yet: nothing called")
     w.game.sync_invites[ANN_HUNTER] = { password = "pw-secret", stage = 4 }
@@ -414,6 +451,76 @@ t.test("parts: step 6 on a friend's drop waits for their invite, asks its ID and
     w.frames(1.1)
     t.ok(w.logged("relink: the game did it: you are back in Environment Link"))
     no_personal_data(w)
+end)
+
+t.test("parts: step 6 with three players: two friends drop, the third PC accepts whichever of them invites", function()
+    local w = boot({ bob = true, config = cfg() })
+    w.ann_says_hello()
+    w.bob_says_hello()
+    w.frames(1.1)
+    w.from_ann("RELINK", { st = 4 })
+    w.from_ann("RELINK", { st = 4 }, BOB_ID)
+    w.frames(0.2)
+    t.ok(w.logged("accepting an Environment Link invite from any of 2 friends who left when it comes"))
+    w.game.sync_invites[ANN_HUNTER] = { password = "pw-secret", stage = 4 } -- Ann (lower hunter ID) invites
+    w.frames(1.1)
+    local calls = w.game.called("acceptInviteLinkPartySync")
+    t.eq(#calls, 1)
+    t.eq(calls[1].args[1], w.ann.hunter, "Ann's invite, though Bob told last")
+    w.frames(1.1)
+    t.ok(w.logged("relink: the game did it: you are back in Environment Link"))
+    no_personal_data(w)
+end)
+
+t.test("parts: step 6 when three PCs drop: the lowest hunter ID invites, the others accept, never two invites", function()
+    local w = boot({ bob = true, high = true, config = cfg({ test_characters = { HIGH_HUNTER } }) })
+    w.ann_says_hello()
+    w.bob_says_hello()
+    w.frames(1.1)
+    w.from_ann("RELINK", { st = 4 }, BOB_ID)
+    w.from_ann("RELINK", { st = 4 })
+    w.game.sdk.fire(fakes.LEAVE_SYNC, { 0, {}, 1, 1 })
+    w.frames(3.3)
+    t.ok(w.logged("relink: your friend%(s%) .* left too; the one with the lowest hunter ID invites: accepting an "
+        .. "Environment Link invite from any of 2 friends who left"))
+    t.eq(#w.game.called("inviteLinkPartySync"), 0, "this PC has the highest hunter ID: it does not invite")
+    w.game.sync_invites[ANN_HUNTER] = { password = "pw-secret", stage = 4 }
+    w.frames(1.1)
+    t.eq(w.game.called("acceptInviteLinkPartySync")[1].args[1], w.ann.hunter)
+    no_personal_data(w)
+end)
+
+t.test("parts: step 6 with four players: Bob and Cid drop with this PC, Bob (lowest of those) invites", function()
+    local w = boot({ cid = true, high = true, config = cfg({ test_characters = { HIGH_HUNTER } }) })
+    w.ann_says_hello()
+    w.bob_says_hello()
+    w.cid_says_hello()
+    w.frames(1.1)
+    t.ok(w.logged("link: 3 of 3 Link Party member%(s%) modded and compatible"))
+    w.from_ann("RELINK", { st = 4 }, CID_ID)
+    w.from_ann("RELINK", { st = 4 }, BOB_ID)
+    w.game.sdk.fire(fakes.LEAVE_SYNC, { 0, {}, 1, 1 })
+    w.frames(3.3)
+    t.eq(#w.game.called("inviteLinkPartySync"), 0)
+    w.game.sync_invites[BOB_HUNTER] = { password = "pw-secret", stage = 4 }
+    w.frames(1.1)
+    local calls = w.game.called("acceptInviteLinkPartySync")
+    t.eq(#calls, 1)
+    t.eq(calls[1].args[1], w.bob.hunter)
+    -- this PC with the lowest ID of the four would invite instead
+    local w2 = boot({ cid = true, config = cfg() })
+    w2.ann_says_hello()
+    w2.bob_says_hello()
+    w2.cid_says_hello()
+    w2.frames(1.1)
+    w2.from_ann("RELINK", { st = 4 }, CID_ID)
+    w2.from_ann("RELINK", { st = 4 })
+    w2.game.sdk.fire(fakes.LEAVE_SYNC, { 0, {}, 1, 1 })
+    w2.frames(3.3)
+    t.eq(#w2.game.called("inviteLinkPartySync"), 1)
+    t.eq(#w2.game.called("acceptInviteLinkPartySync"), 0)
+    no_personal_data(w)
+    no_personal_data(w2)
 end)
 
 t.test("parts: step 6 refused by the game stops for the session and falls back to the hunt (step 5)", function()
@@ -437,7 +544,7 @@ t.test("parts: step 6 refused by the game stops for the session and falls back t
     w2.frames(1.1)
     w2.from_ann("RELINK", { st = 4 })
     w2.frames(122)
-    t.ok(w2.logged("relink: no Environment Link invite from friend %.%.%.0001 within 120 s: the party regroups at the hunt"))
+    t.ok(w2.logged("relink: no Environment Link invite from friend%(s%) %.%.%.0001 within 120 s: the party regroups at the hunt"))
 end)
 
 t.test("parts: step 6 learns an Environment Link accept made by hand, roles only", function()
@@ -472,19 +579,42 @@ t.test("parts: step 7 records the leader's step through the follower's own contr
     t.same(w.store.files["seamless_coop/config.json"].test_characters, { MY_HUNTER })
     t.ok(w.app.parts.status.follow_story:find("^ready, acts at safe moments"), w.app.parts.status.follow_story)
 
+    -- A follower (the default) sends nothing; the PC that leads sends.
     local ctrl = w.game.activate(12)
+    w.game.sdk.fire("setClearObjective", { 0, ctrl, 12, 3, 1 })
+    w.frames(0.2)
+    t.ok(w.logged("follow: your game recorded objective %(12, 3, 1%); not sent %(this PC follows; only the leader's PC sends%)"))
+    t.eq(#w.sent("STORY_STEP"), 0)
+    w.imgui.toggle[parts.LEAD_LABEL] = true
+    w.draw()
+    w.frames(1.1)
+    t.eq(w.store.files["seamless_coop/config.json"].follow_lead, true)
+    t.ok(w.app.parts.status.follow_story:find("^ready, leads: sends your story steps"), w.app.parts.status.follow_story)
     w.game.sdk.fire("setClearObjective", { 0, ctrl, 12, 4, 1 })
     w.frames(0.2)
     t.ok(w.logged("follow: your game recorded objective %(12, 4, 1%) at story 250; step 1 sent to 1 friend%(s%)"))
     t.eq(#w.sent("STORY_STEP"), 1)
+    w.game.sdk.fire("setMissionClear", { 0, ctrl })
+    w.frames(0.2)
+    local out = w.sent("STORY_STEP")
+    t.eq(out[2].d.k, "mission_clear")
+    t.same(out[2].d.a, { 12 }, "the leader's mission")
+    w.from_ann("STORY_STEP", { q = 1, k = "objective", a = json.array({ 12, 6, 1 }), ps = 250 })
+    w.frames(1.2)
+    t.ok(w.logged("step 1 from peer %.%.%.0001 %(objective %(12, 6, 1%) at story 250%): refused: this PC leads the "
+        .. "story: it never records a friend's steps"))
+    t.eq(#w.game.called("setClearObjective"), 0)
+    w.imgui.toggle[parts.LEAD_LABEL] = false
+    w.draw()
+    w.frames(1.1)
 
     w.game.talking = true
-    w.from_ann("STORY_STEP", { q = 1, k = "objective", a = json.array({ 12, 5, 1 }), ps = 250 })
-    w.from_ann("STORY_STEP", { q = 2, k = "objective", a = json.array({ 12, 4, 1 }), ps = 250 })
-    w.from_ann("STORY_STEP", { q = 3, k = "objective", a = json.array({ 99, 1, 1 }), ps = 250 })
+    w.from_ann("STORY_STEP", { q = 2, k = "objective", a = json.array({ 12, 5, 1 }), ps = 250 })
+    w.from_ann("STORY_STEP", { q = 3, k = "objective", a = json.array({ 12, 4, 1 }), ps = 250 })
+    w.from_ann("STORY_STEP", { q = 4, k = "objective", a = json.array({ 99, 1, 1 }), ps = 250 })
     w.frames(1.2)
-    t.ok(w.logged("follow: step 1 from peer %.%.%.0001 %(objective %(12, 5, 1%) at story 250%): queued"))
-    t.ok(w.logged("step 2 from peer %.%.%.0001 %(objective %(12, 4, 1%) at story 250%): already_done"))
+    t.ok(w.logged("follow: step 2 from peer %.%.%.0001 %(objective %(12, 5, 1%) at story 250%): queued"))
+    t.ok(w.logged("step 3 from peer %.%.%.0001 %(objective %(12, 4, 1%) at story 250%): already_done"))
     t.no(w.logged("follow: calling"), "waits while talking")
     w.game.talking = false
     w.frames(1.1)
@@ -494,17 +624,47 @@ t.test("parts: step 7 records the leader's step through the follower's own contr
     t.ok(w.logged("follow: the game did it: recorded; your story point 250 before, 250 after"))
     t.ok(w.logged("follow: step objective %(99, 1, 1%) from peer %.%.%.0001 not recorded: your game has no active "
         .. "mission 99"))
-    t.eq(#w.sent("STORY_STEP"), 1, "the mod's own call is not sent on as a step")
+    t.eq(#w.sent("STORY_STEP"), 2, "the mod's own call is not sent on as a step")
 
-    w.game.sdk.fire("setMissionClear", { 0, ctrl })
-    w.frames(0.2)
-    local out = w.sent("STORY_STEP")
-    t.eq(out[2].d.k, "mission_clear")
-    t.same(out[2].d.a, { 12 }, "the leader's mission")
-
-    w.from_ann("STORY_STEP", { q = 4, k = "mission_clear", a = json.array({ 12 }), ps = 200 })
+    w.from_ann("STORY_STEP", { q = 5, k = "mission_clear", a = json.array({ 12 }), ps = 200 })
     w.frames(0.3)
-    t.ok(w.logged("step 4 from peer %.%.%.0001 %(mission_clear %(12%) at story 200%): refused: your story is ahead"))
+    t.ok(w.logged("step 5 from peer %.%.%.0001 %(mission_clear %(12%) at story 200%): refused: your story is ahead"))
+    no_personal_data(w)
+end)
+
+t.test("parts: step 7 checks the story point again just before writing: a save that moved ahead is never written", function()
+    local w = boot({ config = cfg() })
+    w.ann_says_hello()
+    w.frames(1.1)
+    local ctrl = w.game.activate(12)
+    w.game.talking = true
+    w.from_ann("STORY_STEP", { q = 1, k = "objective", a = json.array({ 12, 5, 1 }), ps = 250 })
+    w.frames(1.2)
+    t.ok(w.logged("step 1 from peer %.%.%.0001 %(objective %(12, 5, 1%) at story 250%): queued"))
+    w.game.progress = 270 -- your own story moved on while the step waited for the end of the conversation
+    w.game.talking = false
+    w.frames(1.1)
+    t.ok(w.logged("follow: step objective %(12, 5, 1%) from peer %.%.%.0001 not recorded: your story point is 270 now, "
+        .. "the step was taken at 250: never written %(P1%)"))
+    t.eq(#w.game.called("setClearObjective"), 0)
+    t.same(ctrl.steps or {}, {})
+    no_personal_data(w)
+end)
+
+t.test("parts: step 7 with three players records only the one leader's steps", function()
+    local w = boot({ bob = true, config = cfg() })
+    w.ann_says_hello()
+    w.bob_says_hello()
+    w.frames(1.1)
+    local ctrl = w.game.activate(12)
+    w.from_ann("STORY_STEP", { q = 1, k = "objective", a = json.array({ 12, 5, 1 }), ps = 250 })
+    w.frames(0.2)
+    -- Bob ticked "leads" too by mistake
+    w.from_ann("STORY_STEP", { q = 1, k = "objective", a = json.array({ 12, 7, 1 }), ps = 250 }, BOB_ID)
+    w.frames(1.2)
+    t.ok(w.logged("step 1 from peer %.%.%.0002 %(objective %(12, 7, 1%) at story 250%): refused: friend %.%.%.0001 "
+        .. "leads already: one leader only"))
+    t.same(ctrl.steps, { { 12, 5, true } }, "only Ann's step")
     no_personal_data(w)
 end)
 

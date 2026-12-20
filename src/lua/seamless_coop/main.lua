@@ -259,6 +259,7 @@ function M.start(env)
     if not (cfg:get("enabled") and cfg:get("part_link")) then app.link:set_enabled(false, "kill_switch") end
     parts.start(app, env)
     app.actions.set_part = function(name, on) app.parts.set(name, on) end
+    app.actions.set_lead = function(on) app.parts.set_lead(on) end
     app.actions.mark_test_character = function(on) return app.parts.mark_test_character(on) end
 
     if app.party then

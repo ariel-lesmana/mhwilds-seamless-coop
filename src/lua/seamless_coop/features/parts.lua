@@ -27,6 +27,7 @@ M.LABELS = {
     relink = "Step 6: stay linked through the story by itself",
     follow_story = "Step 7: follow the leader's story by itself (test characters only)",
 }
+M.LEAD_LABEL = "Step 7: this PC leads the story (sends its steps, never records a friend's; tick on one PC only)"
 
 -- The calls a learned recipe may name, per act, with names for their arguments (log lines).
 M.CALLS = {
@@ -58,7 +59,7 @@ M.WAIT_SAFE_S = 60      -- step 5: an invite waits this long for the end of a co
 M.ACCEPT_CHECK_S = 30   -- step 5 and 6 accepts: time for the game to show the result
 M.INVITE_CHECK_S = 60   -- step 6 invite: time for a friend to come back into Environment Link
 M.RELINK_WAIT_S = 120   -- step 6 friend: how long the leader's new invite is awaited
-M.RELINK_DECIDE_S = 3   -- step 6: who invites when both PCs dropped (the lower hunter ID)
+M.RELINK_DECIDE_S = 3   -- step 6: who invites when several PCs dropped (the lowest hunter ID)
 
 local MAX_ARGS = 8
 
@@ -423,7 +424,7 @@ function M.start(app, env)
 
     local function handle_invite(inv)
         local verdict, why = coop.decide_invite({ members = members(), peers = app.link.peers,
-            own_story = app.story_point(), safe = P.safe() }, inv)
+            own_story = app.story_point(), safe = P.safe(), now = clock() }, inv)
         if verdict == "refuse" then return note5("not accepting: " .. why, inv) end
         local ok, gwhy = act_gate("auto_accept")
         if not ok then return note5("not accepting by itself (" .. gwhy .. "): accept by hand", inv) end
@@ -481,7 +482,7 @@ function M.start(app, env)
     local A6 = P.acts.relink
     local relink_seen = {}  -- peer id -> { at, hunter } of RELINK messages
     local dropped_at        -- when our own game left for a story event
-    local awaiting          -- { peer, deadline }: we accept this friend's next Environment Link invite
+    local awaiting          -- { peers, deadline }: we accept the next Environment Link invite of any of these friends
     local linking           -- { kind = "invite" | "accept", deadline }: the game is answering our call
     local FALLBACK = "the party regroups at the hunt (step 5)"
     local function note6(text)
@@ -511,10 +512,23 @@ function M.start(app, env)
         P.status.relink = "invited the party back into Environment Link; waiting for a friend to join"
     end
 
-    local function arm_accept(p, why)
-        awaiting = { peer = p, deadline = clock() + M.RELINK_WAIT_S }
-        note6(string.format("%s: accepting their Environment Link invite when it comes (up to %d s)", why,
-            M.RELINK_WAIT_S))
+    -- With three or four players several friends can drop at once and only one of them (the lowest hunter ID)
+    -- invites: the invite of any friend who dropped is accepted, whoever told us first or last.
+    local function arm_accept(list, why)
+        awaiting = awaiting or { peers = {} }
+        for _, p in ipairs(list) do
+            local known = false
+            for _, q in ipairs(awaiting.peers) do known = known or q == p end
+            if not known then awaiting.peers[#awaiting.peers + 1] = p end
+        end
+        awaiting.deadline = clock() + M.RELINK_WAIT_S
+        note6(string.format("%s: accepting an Environment Link invite from %s when it comes (up to %d s)", why,
+            #awaiting.peers == 1 and "them" or ("any of " .. #awaiting.peers .. " friends who left"), M.RELINK_WAIT_S))
+    end
+    local function log_ids(list)
+        local out = {}
+        for i, p in ipairs(list) do out[i] = p.log_id end
+        return table.concat(out, ", ")
     end
 
     bus:on("sync_left", function(ev)
@@ -533,11 +547,16 @@ function M.start(app, env)
         end
         note6(string.format("%s: told %d friend(s); re-linking in %d s", head, sent, M.RELINK_DECIDE_S))
         app.sched:after("relink_decide", M.RELINK_DECIDE_S, function()
-            -- Both dropped: the lower hunter ID invites, the other accepts. Hunter IDs are compared, never logged.
+            -- Several dropped: the lowest hunter ID invites, the others accept. Hunter IDs are compared, never logged.
+            local lower = {}
             for _, s in pairs(relink_seen) do
                 if s.at >= dropped_at - 10 and s.hunter and app.self_hunter and s.hunter < app.self_hunter then
-                    return arm_accept(s.peer, "your friend " .. s.peer.log_id .. " left too and invites")
+                    lower[#lower + 1] = s.peer
                 end
+            end
+            if #lower > 0 then
+                return arm_accept(lower, "your friend(s) " .. log_ids(lower) .. " left too; the one with the lowest "
+                    .. "hunter ID invites")
             end
             invite_now()
         end)
@@ -567,19 +586,25 @@ function M.start(app, env)
         end
         if not awaiting then return end
         if now >= awaiting.deadline then
-            note6(string.format("no Environment Link invite from friend %s within %d s: %s", awaiting.peer.log_id,
+            note6(string.format("no Environment Link invite from friend(s) %s within %d s: %s", log_ids(awaiting.peers),
                 M.RELINK_WAIT_S, FALLBACK))
             awaiting = nil
             return
         end
-        local m = member_by_hunter(awaiting.peer.expected_hunter)
-        if not m or P.safe() == false then return end
-        local ids = ids_of(m.ui)
+        if P.safe() == false then return end
         local np = net_party()
-        local role, how = acts.ask_one(ids, { "inviter.hunter", "inviter.user" }, function(g)
-            return rcall("Net_Party.isRecvInviteSync", np, g)
-        end, "the game's isRecvInviteSync")
-        if not role then return end -- not there yet: keep waiting quietly
+        local peer, ids, role, how
+        for _, q in ipairs(awaiting.peers) do
+            local m = member_by_hunter(q.expected_hunter)
+            if m then
+                ids = ids_of(m.ui)
+                role, how = acts.ask_one(ids, { "inviter.hunter", "inviter.user" }, function(g)
+                    return rcall("Net_Party.isRecvInviteSync", np, g)
+                end, "the game's isRecvInviteSync")
+                if role then peer = q break end
+            end
+        end
+        if not peer then return end -- no invite there yet: keep waiting quietly
         local g = ids[role]
         local info = rcall("Net_Party.getInviteSyncInfo", np, g)
         local learned = P.learned.relink_accept
@@ -588,7 +613,6 @@ function M.start(app, env)
             or ("as " .. acts.SCRIPT .. " makes this call")
         local args = {}
         for i, r in ipairs(recipe.args) do args[i] = r == "@asked" and role or r end
-        local peer = awaiting.peer
         awaiting = nil
         local ok, res = run_recipe("relink", "relink_accept", { method = recipe.method, args = args, from = from },
             function(r)
@@ -650,10 +674,15 @@ function M.start(app, env)
     end
     P.follow_gate = follow_gate
 
+    -- One leader: only the PC with "leads" ticked sends its steps, and it never records a friend's.
+    local function leads() return cfg:get("follow_lead") == true end
+    P.leads = leads
+
     bus:on("own_step", function(kind, a, by_mod)
         P.follow:own_step(kind, a)
         if by_mod or not active("follow_story") then return end
         local ok, why = follow_gate()
+        if ok and not leads() then ok, why = false, "this PC follows; only the leader's PC sends" end
         if not ok then
             log:info("follow: your game recorded %s %s; not sent (%s)", kind, args_text(a), why)
             return
@@ -680,11 +709,17 @@ function M.start(app, env)
                 return note6(string.format("friend %s left Environment Link for a story event: not re-linking by "
                     .. "itself (%s): %s", p.log_id, why, FALLBACK))
             end
-            return arm_accept(p, "friend " .. p.log_id .. " left Environment Link for a story event")
+            return arm_accept({ p }, "friend " .. p.log_id .. " left Environment Link for a story event")
         end
         if msg.t ~= "STORY_STEP" then return end
         if not active("follow_story") then return end
         local ok, why = follow_gate()
+        if ok and leads() then
+            ok, why = false, "this PC leads the story: it never records a friend's steps"
+        elseif ok and P.leader and P.leader ~= p.id then
+            ok, why = false, "friend " .. tostring(P.leader_log) .. " leads already: one leader only"
+        end
+        if ok and not P.leader then P.leader, P.leader_log = p.id, p.log_id end
         local verdict, reason = P.follow:receive(p.id .. "/" .. tostring(msg.i), msg.d, app.story_point(), ok, why)
         log:info("follow: step %d from peer %s (%s %s at story %d): %s%s", msg.d.q, p.log_id, msg.d.k,
             args_text(msg.d.a), msg.d.ps, verdict, reason and (": " .. reason) or "")
@@ -694,7 +729,10 @@ function M.start(app, env)
         local n = P.follow:drop(from)
         if n > 0 then log:info("follow: %d queued step(s) dropped (%s), never applied", n, why) end
     end
-    bus:on("peer_removed", function(p) drop_steps(p.id .. "/", "the friend left") end)
+    bus:on("peer_removed", function(p)
+        drop_steps(p.id .. "/", "the friend left")
+        if P.leader == p.id then P.leader = nil end
+    end)
     bus:on("peer_state", function(p)
         if p.state ~= "compatible" then drop_steps(p.id .. "/", "the friend is " .. p.state) end
     end)
@@ -723,7 +761,15 @@ function M.start(app, env)
             what = string.format("MissionController.setMissionClear() [the leader's own game call, from peer %s], on "
                 .. "your controller of mission %d [asked: MissionManager.getEnableMissionController]", from, mission)
         end
+        -- P1, read again just before the call: the story may have moved on while the step waited for a safe moment.
         local before = app.story_point()
+        local c = follow_story.classify(before, s.ps)
+        if c ~= "same" then
+            P.follow.stats.refused = P.follow.stats.refused + 1
+            log:info("follow: step %s %s from peer %s not recorded: your story point is %s now, the step was taken at %d%s",
+                s.k, args_text(s.a), from, tostring(before), s.ps, c == "ahead" and ": never written (P1)" or "")
+            return
+        end
         P.acting = true
         local ok = A7:call(what, m, ctrl, args, #args)
         P.acting = false
@@ -755,9 +801,10 @@ function M.start(app, env)
         end
         local ok, why = follow_gate()
         P.status.follow_story = P.follow.stopped and ("stopped: " .. P.follow.stopped)
+            or (ok and leads() and string.format("ready, leads: sends your story steps (%d sent), records none", P.step_q))
             or (ok and string.format("ready, acts at safe moments (%d queued, %d recorded, %d refused)",
                 #P.follow.queue, A7.calls, P.follow.stats.refused) or ("refused: " .. why))
-        if ok then P.follow:drain(P.safe(), record) end
+        if ok and not leads() then P.follow:drain(P.safe(), record) end
     end
 
     -- Step 4 (read only): the methods steps 5 to 7 need, from REFramework's type database, once per start or switch-on.
@@ -797,6 +844,7 @@ function M.start(app, env)
             return "acts by itself: invite and accept " .. ((P.learned.relink_invite or P.learned.relink_accept)
                 and "partly learned by hand, the rest " or "") .. "as " .. acts.SCRIPT .. " makes them"
         end
+        if leads() then return "leads: sends this PC's story steps to the friends, records none" end
         return "acts by itself at safe moments through the game's own story routines, forward only"
     end
 
@@ -825,6 +873,13 @@ function M.start(app, env)
         if active("relink") then tick6(now) else awaiting, linking = nil, nil end
         follow_tick()
     end)
+
+    function P.set_lead(on)
+        cfg:set("follow_lead", on)
+        cfg:save()
+        log:info("follow: this PC %s", on and "leads the story: sends its steps, records none"
+            or "follows: records the leader's steps")
+    end
 
     function P.set(name, on)
         cfg:set("part_" .. name, on)
