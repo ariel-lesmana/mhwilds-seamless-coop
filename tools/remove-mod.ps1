@@ -7,7 +7,8 @@
   reframework_accessed_files.txt, reframework_loose_files.txt, reframework_faulty_files.txt, reframework_crash*.dmp.
   Then compares the game folder's top level with game-folder-before.txt, the list install-mod.ps1 saved in the newest
   Documents\MHWilds-save-<date>, and names anything that differs. It moves nothing it does not know: what it names
-  stays where it is. Saves are never touched.
+  stays where it is. What it moved that was there before the install (REFramework's files, other mods' settings left
+  in reframework\data) it names with where it is now, and says how to put other mods back. Saves are never touched.
     powershell -NoProfile -ExecutionPolicy Bypass -File remove-mod.ps1 [-DryRun]
   -DryRun only lists what would be moved. Exit codes: 0 done and the game folder matches the list (or no list was
   found), 2 stopped, 3 done but the game folder differs from the list (the differences are named).
@@ -58,6 +59,8 @@ function Get-TopLevel([string]$Dir) {
 
 if (-not $BackupRoot) { $BackupRoot = [Environment]::GetFolderPath('MyDocuments') }
 $items = Get-ModItems
+$moved = @()
+$dest = $null
 if ($items.Count -eq 0) { Write-Host 'No REFramework or mod files in the game folder.' -ForegroundColor Green }
 else {
     $items | ForEach-Object { Write-Host "  $($_.Name)" }
@@ -72,23 +75,29 @@ else {
     $left = Get-ModItems
     if ($left.Count -gt 0) { Stop-Here ('Still in the game folder: ' + (($left | ForEach-Object { $_.Name }) -join ', ')) }
     Write-Host "Removed $($items.Count) items; they are in $dest" -ForegroundColor Green
+    $moved = @($items | ForEach-Object { $_.Name })
 }
 if ($DryRun) { exit 0 }
-if (@(Get-ChildItem -LiteralPath $GameDir -Filter 'vortex.deployment*.json' -Force).Count -gt 0) {
-    Write-Host 'Mods from Vortex: open Vortex and press Deploy to put them back.' -ForegroundColor Yellow
-}
 
 $list = Get-ChildItem -LiteralPath $BackupRoot -Directory -Filter 'MHWilds-save-*' -ErrorAction SilentlyContinue |
     Sort-Object Name | ForEach-Object { Join-Path $_.FullName 'game-folder-before.txt' } |
     Where-Object { Test-Path -LiteralPath $_ } | Select-Object -Last 1
+$before = @()
+if ($list) { $before = @(Get-Content -LiteralPath $list -Encoding UTF8 | Where-Object { $_ }) }
+# There before the install and moved now: REFramework's files from an earlier setup, other mods' settings.
+$had = @($before | Where-Object { $moved -contains $_ })
+if ($had.Count) { Write-Host "There before the install, moved too: $($had -join ', '). They are in $dest" -ForegroundColor Yellow }
+if ($had -contains 'reframework' -or @(Get-ChildItem -LiteralPath $GameDir -Filter 'vortex.deployment*.json' -Force).Count) {
+    Write-Host 'Mods you had before: put them back with their manager (Vortex: Deploy; Fluffy Mod Manager: install them again).' -ForegroundColor Yellow
+    if ($had -contains 'reframework') { Write-Host "Their settings from before are in $(Join-Path $dest 'reframework\data')" -ForegroundColor Yellow }
+}
 if (-not $list) {
     Write-Host 'No game-folder-before.txt from install-mod.ps1 found, so the rest of the game folder was not compared.' -ForegroundColor Yellow
     exit 0
 }
-$before = @(Get-Content -LiteralPath $list -Encoding UTF8 | Where-Object { $_ })
 $now = @(Get-TopLevel $GameDir)
 $extra = @($now | Where-Object { $before -notcontains $_ })
-$gone = @($before | Where-Object { $now -notcontains $_ })
+$gone = @($before | Where-Object { $now -notcontains $_ -and $moved -notcontains $_ })
 if ($extra.Count -eq 0 -and $gone.Count -eq 0) {
     Write-Host "The game folder's top level matches the list from before the install ($list)." -ForegroundColor Green
     exit 0

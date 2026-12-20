@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
   Installs REFramework and the Seamless Co-op zip into Monster Hunter Wilds.
-  1. Stops if the game is running.
+  1. Stops if the game is running, or if other mods are in the game folder: Fluffy Mod Manager's or Vortex's (it says
+     to take them out in their manager first, which keeps them), or other mods' scripts or plugins in reframework\.
   2. Copies the save folder (Steam\userdata\<account>\2246340\remote) to Documents\MHWilds-save-<date> and checks the
      copy file by file. Any difference: stops, nothing installed. Saves the game folder's top-level names there as
      game-folder-before.txt, which remove-mod.ps1 compares the folder with.
@@ -71,26 +72,55 @@ if (-not $GameDir -or -not (Test-Path -LiteralPath (Join-Path $GameDir 'MonsterH
     Stop-Here "Game folder not found ($GameDir). Pass -GameDir <the folder with MonsterHunterWilds.exe>."
 }
 Write-Host "Game folder: $GameDir"
-# Vortex keeps a list of what it put in the game folder (vortex.deployment*.json). remove-mod.ps1 would move those
-# files away behind Vortex's back, so they come out through Vortex, which keeps them for later.
-foreach ($f in @(Get-ChildItem -LiteralPath $GameDir -Filter 'vortex.deployment*.json' -Force)) {
-    $listed = 1
-    try { $listed = @((Get-Content -LiteralPath $f.FullName -Raw | ConvertFrom-Json).files).Count } catch { }
-    if ($listed -gt 0) {
-        Stop-Here ('Vortex has mods in the game folder (it lists them in ' + $f.Name + '). Open Vortex, Mods, press ' +
-            'Purge (your mods stay in Vortex), then run this again. After playing with this mod: remove-mod.ps1, ' +
-            'then Deploy in Vortex.')
-    }
-}
-if (Test-Path -LiteralPath (Join-Path $GameDir 'dinput8.dll')) {
-    Stop-Here 'dinput8.dll is already in the game folder (REFramework or another mod). Run remove-mod.ps1 first.'
-}
 if (-not $ModZip) {
     $ModZip = Get-ChildItem -LiteralPath $PSScriptRoot -Filter 'seamless-coop-*.zip' | Sort-Object Name |
         Select-Object -Last 1 -ExpandProperty FullName
 }
 if (-not $ModZip -or -not (Test-Path -LiteralPath $ModZip)) { Stop-Here 'seamless-coop-<version>.zip not found next to this script.' }
 Write-Host "Mod zip: $ModZip"
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+# Other mods. Fluffy Mod Manager marks a game folder it has mods in (ModdedByFluffyModManager.txt) and puts their files
+# straight into reframework\, natives\ and the game's pak files; Vortex lists what it put there (vortex.deployment*.json).
+# They come out through their manager, which keeps them for later: remove-mod.ps1 would only move them away, and
+# Fluffy's own files (Modmanager.exe) can be Vortex's, so Fluffy goes first.
+$steps = @()
+if (Test-Path -LiteralPath (Join-Path $GameDir 'ModdedByFluffyModManager.txt')) {
+    $steps += 'Fluffy Mod Manager: uninstall all your mods (they stay in Fluffy). If ModdedByFluffyModManager.txt is ' +
+        'still in the game folder after that, delete it.'
+}
+foreach ($f in @(Get-ChildItem -LiteralPath $GameDir -Filter 'vortex.deployment*.json' -Force)) {
+    $listed = 1
+    try { $listed = @((Get-Content -LiteralPath $f.FullName -Raw | ConvertFrom-Json).files).Count } catch { }
+    if ($listed -gt 0) { $steps += "Vortex, Mods: press Purge (your mods stay in Vortex; it lists them in $($f.Name))."; break }
+}
+if ($steps.Count) {
+    $n = 0
+    Stop-Here ('Other mods are in the game folder. ' + (($steps | ForEach-Object { $n++; "$n. $_" }) -join ' ') +
+        ' Then run this again. After playing with this mod: remove-mod.ps1, then Deploy in Vortex if you use it, then ' +
+        'install your mods again in Fluffy Mod Manager if you use it.')
+}
+if (Test-Path -LiteralPath (Join-Path $GameDir 'dinput8.dll')) {
+    Stop-Here 'dinput8.dll is already in the game folder (REFramework or another mod). Run remove-mod.ps1 first.'
+}
+# Scripts and plugins of other mods left in reframework\ would run together with this one. Settings they left in
+# reframework\data do not run: remove-mod.ps1 moves them with the folder and says where they are.
+$z = [IO.Compression.ZipFile]::OpenRead($ModZip)
+try { $ours = @($z.Entries | ForEach-Object { $_.FullName -replace '/', '\' }) } finally { $z.Dispose() }
+$root = (Get-Item -LiteralPath $GameDir).FullName.TrimEnd('\')
+$others = @(foreach ($sub in 'reframework\autorun', 'reframework\plugins') {
+    $d = Join-Path $root $sub
+    if (Test-Path -LiteralPath $d) {
+        Get-ChildItem -LiteralPath $d -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($root.Length + 1) } |
+            Where-Object { $ours -notcontains $_ }
+    }
+})
+if ($others.Count) {
+    Stop-Here ("Other mods' files are in reframework\ ($(@($others | Select-Object -First 3) -join ', ')" +
+        $(if ($others.Count -gt 3) { ", $($others.Count - 3) more" } else { '' }) + '). Uninstall them in the mod ' +
+        'manager that put them there, then run this again. Put there by hand? remove-mod.ps1 moves them to ' +
+        'Documents\MHWilds-mod-removed-<date>.')
+}
 
 # 2. Save copy, checked file by file
 $saves = @(Get-ChildItem -LiteralPath (Join-Path $SteamDir 'userdata') -Directory -ErrorAction SilentlyContinue |
@@ -123,7 +153,6 @@ $dll = Join-Path $script:tmp 'dinput8.dll'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 Invoke-WebRequest -Uri $RefUrl -OutFile $refZip -UseBasicParsing
 if ((Get-Sha $refZip) -ne $RefSha) { Stop-Here 'The REFramework download does not match its SHA-256.' }
-Add-Type -AssemblyName System.IO.Compression.FileSystem
 $z = [IO.Compression.ZipFile]::OpenRead($refZip)
 try {
     $e = $z.Entries | Where-Object { $_.FullName -eq 'dinput8.dll' } | Select-Object -First 1

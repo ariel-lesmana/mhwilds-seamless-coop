@@ -35,16 +35,44 @@ function Check([bool]$Ok, [string]$What) {
 }
 function GameFiles { (@(Get-ChildItem -LiteralPath $game -Force | ForEach-Object { $_.Name }) | Sort-Object) -join ',' }
 
-# Vortex has mods deployed (its list names files): install stops before the save copy and says to purge them there.
+# A PC laid out like one seen with other mods: Vortex deployed REFramework (dinput8.dll) and Fluffy Mod Manager,
+# Fluffy put its mods' files straight into reframework\ and natives\ and marked the folder, and REFramework and the
+# mods left their logs, config and settings next to them.
 $vortex = Join-Path $game 'vortex.deployment.monsterhunterwilds-reframework.json'
+$vortexFluffy = Join-Path $game 'vortex.deployment.monsterhunterwilds-fluffymanager.json'
+$marker = Join-Path $game 'ModdedByFluffyModManager.txt'
+$otherLua = Join-Path $game 'reframework\autorun\auto_collect.lua'
+$otherCfg = Join-Path $game 'reframework\data\auto_collect.json'
+New-Item -ItemType Directory -Force -Path (Split-Path $otherLua), (Split-Path $otherCfg), (Join-Path $game 'natives\STM') | Out-Null
 Set-Content -LiteralPath $vortex -Value '{"files":[{"relPath":"dinput8.dll","source":"REFramework"}]}'
-Check ((Run $install @('-ModZip', $ModZip)) -eq 2) 'install stops while Vortex has mods in the game folder'
-Check (($script:out -join "`n") -match 'Purge') 'and says to purge them in Vortex first'
+Set-Content -LiteralPath $vortexFluffy -Value '{"files":[{"relPath":"Modmanager.exe","source":"Fluffy Mod Manager"}]}'
+foreach ($f in $marker, $otherLua, $otherCfg, (Join-Path $game 'natives\STM\x.tex'), (Join-Path $game 'dinput8.dll'),
+    (Join-Path $game 're2_fw_config.txt')) { Set-Content -LiteralPath $f -Value 'x' }
+Check ((Run $install @('-ModZip', $ModZip)) -eq 2) 'install stops while Fluffy and Vortex have mods in the game folder'
+$said = $script:out -join "`n"
+Check ($said -match '1\. Fluffy Mod Manager: uninstall all' -and $said -match '2\. Vortex, Mods: press Purge') 'and gives both steps, Fluffy first'
+Check ($said -match 'Deploy in Vortex' -and $said -match 'again in Fluffy Mod Manager') 'and how to put them back after playing'
 Check (@(Get-ChildItem -LiteralPath $bk).Count -eq 0) 'nothing copied or installed'
+# Fluffy uninstalled its mods but left one script behind; Vortex purged (its lists are empty, dinput8.dll is gone).
+Remove-Item -LiteralPath $marker, (Join-Path $game 'natives\STM\x.tex'), (Join-Path $game 'dinput8.dll')
 Set-Content -LiteralPath $vortex -Value '{"files":[]}'
-Check ((Run $install @('-ModZip', $ModZip, '-DryRun')) -eq 0) 'after a purge in Vortex (empty list) the install goes on'
-Remove-Item -LiteralPath $vortex
+Set-Content -LiteralPath $vortexFluffy -Value '{"files":[]}'
+Check ((Run $install @('-ModZip', $ModZip)) -eq 2) "install stops while another mod's script is in reframework\autorun"
+Check (($script:out -join "`n") -match 'auto_collect\.lua') 'and names it'
+Check (@(Get-ChildItem -LiteralPath $bk).Count -eq 0) 'nothing copied or installed'
+Remove-Item -LiteralPath $otherLua
+Check ((Run $install @('-ModZip', $ModZip)) -eq 0) 'with only settings and REFramework files left, the install goes on'
+Check ((Get-Content -LiteralPath $otherCfg) -eq 'x') "the other mod's settings are untouched"
+Check ((Run $remove @()) -eq 0) 'remove passes; what it moved that was there before is no difference'
+$said = $script:out -join "`n"
+Check ($said -match 'moved too: re2_fw_config\.txt, reframework') 'remove names what was there before and moved'
+Check ($said -match 'Fluffy Mod Manager: install them again' -and $said -match 'reframework\\data') 'and how to put the mods and their settings back'
+$out1 = @(Get-ChildItem -LiteralPath $bk -Directory -Filter 'MHWilds-mod-removed-*')
+Check ($out1.Count -eq 1 -and (Test-Path (Join-Path $out1[0].FullName 'reframework\data\auto_collect.json'))) "the other mod's settings are kept in the backup folder"
+Remove-Item -LiteralPath $vortex, $vortexFluffy
+Remove-Item -LiteralPath (Join-Path $game 'natives') -Recurse
 Get-ChildItem -LiteralPath $bk | Remove-Item -Recurse -Force
+Check ((GameFiles) -eq 'MonsterHunterWilds.exe') 'the fake game folder is back to the game alone'
 
 Check ((Run $install @('-ModZip', $ModZip, '-DryRun')) -eq 0) 'dry run passes'
 Check ((GameFiles) -eq 'MonsterHunterWilds.exe') 'dry run leaves the game folder as it was'

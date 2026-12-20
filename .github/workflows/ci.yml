@@ -108,8 +108,9 @@ jobs:
             its SHA-256. Made for Monster Hunter Wilds Ver.1.43 (Steam build 26623353).
           - Install: put the zip and the three scripts in one folder, quit the game, then in PowerShell
             `powershell -ExecutionPolicy Bypass -File install-mod.ps1`. It copies your saves to a dated folder in
-            Documents and checks the copy first. Mods from Vortex: press Purge in Vortex first (they stay in Vortex),
-            and Deploy there again after `remove-mod.ps1`.
+            Documents and checks the copy first. Other mods in the game folder: it stops and says what to do first
+            (Fluffy Mod Manager: uninstall all; Vortex: Purge; both keep your mods). After `remove-mod.ps1`: Deploy in
+            Vortex, then install them again in Fluffy. Their settings from before are in the folder it names.
           - After a test: `collect-logs.ps1` the same way (zip on the Desktop, names and Steam IDs taken out), then
             `remove-mod.ps1` before normal online play. It moves the mod's settings and what it learned away too:
             after a new install, tick the steps again and accept the first hunt invite by hand again.
