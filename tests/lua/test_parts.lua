@@ -916,6 +916,7 @@ t.test("parts: step 6b on a friend's PC says when the invite is there and what t
     linked(w, true)
     w.ann_says_hello()
     w.frames(1.1)
+    w.from_ann("HEARTBEAT", { st = "idle", story = 250, ms = 0, seg = 0, t = 3, i6 = true }) -- Ann can send 6b's invite
     w.game.join_code = 7
     linked(w, false)
     w.from_ann("RELINK", { st = 4 })

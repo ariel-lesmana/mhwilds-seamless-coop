@@ -42,7 +42,7 @@ Link.__index = Link
 --   clock       fn -> seconds (monotonic)
 --   log, bus    core/log and core/events instances
 --   local_info  fn -> { mod, build, ref, hunter, story, caps, proto? }
---   local_state fn -> { st, story, ms, seg } (heartbeat payload)
+--   local_state fn -> { st, story, ms, seg, i6 } (heartbeat payload)
 --   config      overrides for M.DEFAULTS
 --   inst        instance id (random per game session)
 --   proto       protocol version override (loopback test peers only)
@@ -243,7 +243,7 @@ function Link:on_packet(from, data, now)
         -- The story point it came from and when it moved (step 5: the hunt the leader accepts moves its story on).
         local was = (p.remote_state and p.remote_state.story) or (p.hello and p.hello.story)
         if was and was ~= d.story then p.story_was, p.story_moved = was, now end
-        p.remote_state = { st = d.st, story = d.story, ms = d.ms, seg = d.seg }
+        p.remote_state = { st = d.st, story = d.story, ms = d.ms, seg = d.seg, i6 = d.i6 }
         emit(self, "peer_heartbeat", p)
     else
         emit(self, "net_message", p, msg)
@@ -270,7 +270,7 @@ function Link:tick()
         if p.state == "compatible" then
             if now >= p.next_heartbeat then
                 local st = self.local_state()
-                self:send(p, "HEARTBEAT", add_timing(p, { st = st.st, story = st.story or -1, ms = st.ms, seg = st.seg },
+                self:send(p, "HEARTBEAT", add_timing(p, { st = st.st, story = st.story or -1, ms = st.ms, seg = st.seg, i6 = st.i6 },
                     now_ms), false)
                 p.next_heartbeat = now + self.cfg.heartbeat_s
             end

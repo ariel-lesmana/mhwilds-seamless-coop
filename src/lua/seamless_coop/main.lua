@@ -256,9 +256,11 @@ function M.start(env)
                      story = app.story_point(), caps = { "party" } }
         end,
         -- "cutscene" while this PC is in a story scene or conversation: step 6b's inviter waits for it to end.
+        -- i6: this PC can send step 6b's invite, so every PC picks the same inviter among those that can.
         local_state = function()
             local safe = app.parts and app.parts.safe()
-            return { st = safe == false and "cutscene" or "idle", story = app.story_point() }
+            return { st = safe == false and "cutscene" or "idle", story = app.story_point(),
+                     i6 = app.parts and app.parts.can_invite() or false }
         end,
     })
     if not (cfg:get("enabled") and cfg:get("part_link")) then app.link:set_enabled(false, "kill_switch") end

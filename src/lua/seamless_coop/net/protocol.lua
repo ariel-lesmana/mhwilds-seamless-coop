@@ -51,6 +51,7 @@ M.SCHEMAS = {
         t = int(0, M.MAX_INT, true),
         echo = int(0, M.MAX_INT),
         held = int(0, 600000),
+        i6 = scalar(), -- true: the sender can send step 6b's invite (protocol 5)
     },
     BYE = { reason = enum({ "shutdown", "kill_switch", "incompatible", "left_party" }, true) },
     NOTICE = { code = str(32, true, "^[%w_]+$"), args = list(scalar(), 8) },

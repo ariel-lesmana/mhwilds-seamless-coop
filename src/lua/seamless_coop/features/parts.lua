@@ -398,7 +398,8 @@ function M.start(app, env)
     end
 
     -- Everything that must hold before step 5 or 6 calls the game (step 7 has its own gate in follow_story.lua).
-    local function act_gate(name)
+    -- act_ready: all of it but the party, which stays the same over an evening.
+    local function act_ready(name)
         if not feats.acts.on then return false, "acts unavailable: " .. tostring(feats.acts.reason) end
         if P.acts[name].stopped then return false, "stopped for this session: " .. P.acts[name].stopped end
         if not app.self_hunter then return false, "character not known yet (join a Link Party)" end
@@ -408,9 +409,19 @@ function M.start(app, env)
         if not follow_story.backup_confirmed(app.net_status and app.net_status.backup) then
             return false, "this launch's save backup is not confirmed on disk"
         end
+        return true
+    end
+    local function act_gate(name)
+        local ok, why = act_ready(name)
+        if not ok then return false, why end
         return party()
     end
     P.act_gate = act_gate
+    -- Whether this PC can send step 6b's invite. Its heartbeat says so (i6), and every PC picks the inviter among the
+    -- PCs that can, so a PC with 6b off or stopped is never the one everyone waits for.
+    function P.can_invite()
+        return active("relink_later") and (act_ready("relink_later")) or false
+    end
 
     -- The invite's quest data (for checkAndAcceptSyncQuest): Net_Party's invite list at the index the game gives.
     local function quest_data(g)
@@ -1012,15 +1023,24 @@ function M.start(app, env)
                 return
             end
             lost.source = how
-            -- Who invites is decided over everyone who was in Environment Link with this PC before the drop, so every
-            -- PC picks the same one: over the dropped friends alone, each PC still linked with a lower ID would invite.
-            local before = {}
-            for _, h in ipairs(lost.hunters) do before[#before + 1] = h end
-            for h in pairs(cur) do before[#before + 1] = h end
-            lost.inviter = coop.inviter(app.self_hunter or "", before)
-            note6b(string.format("Environment Link dropped (%s); %s", how, lost.inviter == app.self_hunter
-                and "this PC sends the game's invite when the game allows a link" or "a friend sends the invite"))
+            -- Who invites is decided over everyone who was in Environment Link with this PC before the drop and can
+            -- send the invite (own check, friends' heartbeat), so every PC picks the same one: over the dropped friends
+            -- alone, each PC still linked with a lower ID would invite.
+            local can = {}
+            if P.can_invite() and app.self_hunter then can[1] = app.self_hunter end
+            local function add(h)
+                local p = coop.peer_by_hunter(app.link.peers, h)
+                if p and p.remote_state and p.remote_state.i6 == true then can[#can + 1] = h end
+            end
+            for _, h in ipairs(lost.hunters) do add(h) end
+            for h in pairs(cur) do add(h) end
+            lost.inviter = coop.inviter(can) or false
+            note6b(string.format("Environment Link dropped (%s); %s", how, not lost.inviter
+                and "no PC can send the game's invite (step 6 off or stopped everywhere): link by hand"
+                or lost.inviter == app.self_hunter and "this PC sends the game's invite when the game allows a link"
+                or "a friend sends the invite"))
         end
+        if not lost.inviter then return end
         if busy6() then return end
         local ok, why = act_gate("relink_later")
         if not ok then return once6b("gate:" .. why, "not re-linking by itself (" .. why .. "): " .. FALLBACK) end

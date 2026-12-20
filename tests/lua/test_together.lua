@@ -27,7 +27,8 @@ end
 
 -- opts: n (players), leader (index, default 1 = Ann, the lowest hunter ID), story = { [i] = start point },
 -- late = { [i] = true } (not in the Link Party at first), learned = true (step 5 learned on an earlier evening),
--- faults = { latency, jitter, drop (unreliable only), dup }, y_after (s before a player presses Y), seed.
+-- faults = { latency, jitter, drop (unreliable only), dup }, y_after (s before a player presses Y), seed,
+-- no6b = { [i] = true } (step 6 off on that PC).
 local function world(opts)
     local W = { c = t.clock(10), pcs = {}, by_id = {}, queue = {}, sent = 0, stalls = {}, last_rel = {}, session = {},
                 timers = {}, faults = opts.faults or {}, rand = lcg(opts.seed), y_after = opts.y_after or 4 }
@@ -261,7 +262,7 @@ local function world(opts)
         end
         P.store = fakes.data_store()
         P.store.files["seamless_coop/config.json"] = {
-            part_auto_accept = true, part_relink_later = true, part_follow_story = true,
+            part_auto_accept = true, part_relink_later = not (opts.no6b and opts.no6b[P.i]), part_follow_story = true,
             follow_lead = P.i == W.leader, test_characters = { fakes.gtext(P.hunter) },
         }
         if opts.learned then P.store.files["seamless_coop/learned.json"] = { auto_accept = ACCEPT_QUEST } end
@@ -446,6 +447,29 @@ for _, n in ipairs({ 3, 4 }) do
         W.invariants()
     end)
 end
+
+for _, n in ipairs({ 3, 4 }) do
+    t.test(string.format("together: %d players, step 6 is off on Ann (lowest hunter ID) and the scene drops the "
+        .. "friend with the highest: Bob sends the one invite", n), function()
+        local W = world({ n = n, no6b = { [1] = true } })
+        forest_findings(W, { n })
+        local calls = W.menu_calls()
+        t.eq(#calls, 1, "invites sent: " .. #calls .. W.dump(2))
+        t.eq(calls[1].i, 2, "from Bob, the lowest hunter ID that can send it")
+        all_followed(W)
+        W.invariants()
+    end)
+end
+
+t.test("together: 3 players, step 6 is off on every PC: no invite, each PC says to link by hand, the story still "
+    .. "follows", function()
+    local W = world({ n = 3, no6b = { true, true, true } })
+    forest_findings(W, { 3 })
+    t.eq(#W.menu_calls(), 0)
+    for i = 1, 3 do t.no(W.logged(i, "a friend sends the invite"), W.dump(i)) end
+    all_followed(W)
+    W.invariants()
+end)
 
 t.test("together: 4 players, the scene drops two friends at once: one invite", function()
     local W = world({ n = 4 })
