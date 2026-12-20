@@ -1,7 +1,7 @@
 -- Version constants shared by the mod, the handshake and the build gate.
 local M = {}
 
-M.mod = "0.2.0-test8"
+M.mod = "0.2.0-test9-dev" -- branch m2-next, not released
 
 -- Side-channel protocol version. Bump on any incompatible message change.
 M.protocol = 4 -- 4: OBJECTIVES carries the cleared objectives too (step 7 world check)

@@ -17,6 +17,7 @@ M.features = {
     relink_later = { label = "Step 6b: the game's own Environment Link invite, where it allows a link" },
     join_guard = { label = "No member reads while the game joins" },
     join_watch = { label = "The game's session joins (watched, for the join pause)" },
+    join_host = { label = "The game's member-joined events (watched, for the hosting PC's hold)" },
     link_checks = { label = "Environment Link checks (read only, for the log)" },
     world_check = { label = "Step 7: does your world follow (read only)" },
     follow_states = { label = "Step 7b: objective states" },
@@ -172,6 +173,14 @@ M.entries = {
           .. "System.Action`2<System.Boolean,app.NETWORK_ERROR_CODE>)", feature = "join_watch" },
     { id = "NRM.joinSessionCallback", kind = "method", type = "app.NetworkRequestManager",
       sig = "joinSessionCallback(System.Boolean, System.Int32, System.Byte[])", feature = "join_watch" },
+    -- build 9, watched only: the game's events that a member joined, for the PC that is being joined. onJoinMember was
+    -- hooked by the probe on 26623353 (its parameters are not known yet: the log shows them); evNetJoinMember as in
+    -- game-model.md §4, not seen on 26623353, so optional. Whether either fires on the host is not known.
+    { id = "Net_UserInfoManager.onJoinMember", kind = "method", type = "app.Net_UserInfoManager", sig = "onJoinMember",
+      feature = "join_host" },
+    { id = "MissionManager.evNetJoinMember", kind = "method", type = "app.MissionManager",
+      sig = "evNetJoinMember(app.net_session_manager.SESSION_TYPE, System.Int32, System.Boolean, System.Guid)",
+      feature = "join_host", optional = true },
     -- build 6, read only for the log: the game's own flag that it left Environment Link for a story event (probe 0.1.4
     -- read it on 26623353: "syncLeaveStoryEvent"), and the game's own question whether this PC may accept a link
     -- invite (signatures.log: returns app.NETWORK_ERROR_CODE)

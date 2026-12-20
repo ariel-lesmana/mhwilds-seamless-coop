@@ -59,6 +59,7 @@ local function boot(opts)
         c = t.clock(10), keys = {}, probe = probe, me = me, ann = ann, bob = bob, cid = cid, seq = 1,
         net = fakes.net({ friends = friends, backup = opts.backup }),
     }
+    for type_name, sig in pairs(opts.without or {}) do w.game.types[type_name].methods[sig] = nil end
     if opts.config then w.store.files["seamless_coop/config.json"] = opts.config end
     if opts.learned then w.store.files[LEARNED] = opts.learned end
     w.app = main.start({
@@ -134,7 +135,7 @@ local function no_personal_data(w)
     end
 end
 
-t.test("parts: the panel has one switch per step; only step 3, the signature list and the two safety parts are on at first", function()
+t.test("parts: the panel has one switch per step; only step 3, the signature list, the safety parts and step 7b are on at first", function()
     local w = boot()
     w.draw()
     for _, name in ipairs(parts.ORDER) do
@@ -143,8 +144,8 @@ t.test("parts: the panel has one switch per step; only step 3, the signature lis
             if c.name == "checkbox" and c.args[1] == parts.LABELS[name] then found = c end
         end
         t.ok(found, name)
-        t.eq(found.args[2], name == "link" or name == "signatures" or name == "join_pause" or name == "follow_states",
-            name)
+        t.eq(found.args[2], name == "link" or name == "signatures" or name == "join_pause" or name == "join_host"
+            or name == "follow_states", name)
     end
     t.ok(w.imgui.has_text("not marked as a test character") or w.imgui.has_text("NOT a test character"))
 end)
@@ -679,7 +680,7 @@ t.test("parts: a learned.json holding anything but roles is not used", function(
     t.ok(w.logged("learned%.json: the auto_accept entry is not a known call with roles only; not used"))
     t.ok(w.logged("learned%.json: the relink_accept entry is not a known call with roles only; not used"))
     t.eq(w.app.parts.learned.auto_accept, nil)
-    t.ok(w.logged("ready: all 65 game entries found, every feature on"))
+    t.ok(w.logged("ready: all 67 game entries found, every feature on"))
 end)
 
 t.test("parts: step 7 refuses until this launch's save backup was read back and found equal", function()
@@ -729,7 +730,7 @@ t.test("parts: a part whose game entries are missing is unavailable and says why
     t.ok(app.parts.status.relink:find("^unavailable"), app.parts.status.relink)
     local ready
     for _, l in ipairs(app.log:lines()) do
-        if l:find("NOT READY: 12 of 65 game entries missing, features off: auto_accept, join_guard, link_checks, relink", 1, true) then ready = l end
+        if l:find("NOT READY: 12 of 67 game entries missing, features off: auto_accept, join_guard, link_checks, relink", 1, true) then ready = l end
     end
     t.ok(ready, "the plain NOT READY line")
 end)
@@ -1196,4 +1197,147 @@ t.test("parts: step 5 with empty ID fields: after 10 s the game's getters are as
     invite(w2, ANN_HUNTER, 12)
     t.eq(#w2.game.called("acceptInviteLinkPartyQuest"), 1)
     no_personal_data(w2)
+end)
+
+-- Build 9: the hosting PC's hold ---------------------------------------------------------------------------------------
+local LINK_TYPE, LOBBY_TYPE = 3, 1
+local function joined(w, kind) -- both of the game's events for one join; raw pointers, as the game hands them over
+    w.game.sdk.fire("onJoinMember", { 0, {}, w.game.memory.address_of(w.ann) })
+    w.game.sdk.fire("evNetJoinMember", { 0, {}, kind or LINK_TYPE, 2, 1, w.ann.hunter })
+end
+local function alone(opts) -- this PC hosts, Ann is not in the party yet
+    local w = boot(opts or { config = cfg() })
+    table.remove(w.game.members, 2)
+    w.frames(2.2)
+    return w
+end
+
+t.test("parts: the hosting PC leaves the list alone from the game's event that a member joined until 5 s after, and "
+    .. "logs that the event came first", function()
+    local w = alone()
+    t.ok(w.logged("join_host: on, leaves the Link Party list alone from the game's event that a member joined"))
+    t.ok(w.logged("join_host: watching onJoinMember%(app%.Net_UserInfo%)"))
+    t.ok(w.logged("join_host: watching evNetJoinMember%(app%.net_session_manager%.SESSION_TYPE, System%.Int32, "))
+    local n, wrapped = w.game.list_reads, w.game.wrapped
+    joined(w)
+    w.frames(0.3)
+    table.insert(w.game.members, w.ann)
+    w.frames(4.6)
+    t.eq(w.game.list_reads, n, "no read for 5 s after the event")
+    t.ok(w.logged("join_host: the game says a member joined %(onJoinMember at %+0%.0 s%): the Link Party list is left alone "
+        .. "until 5 s after"))
+    w.frames(1.5)
+    t.ok(w.game.list_reads > n, "read again")
+    t.eq(w.game.wrapped, wrapped, "no game object handed to Lua")
+    t.ok(w.logged("join_host: held %d%.%d s for 2 join event%(s%): onJoinMember at %+0%.0 s, evNetJoinMember %(Link Party%) "
+        .. "at %+0%.0 s; Link Party list read again"))
+    t.ok(w.logged("join_host: order: 1 new member%(s%) in the Link Party list, not there %d%.%d s ago; the join event "
+        .. "%(onJoinMember%) came %d%.%d s ago, %d%.%d s after that reading: the event is first, or at most that much late"))
+    t.ok(w.app.parts.status.join_host:find("^on, last: held "), w.app.parts.status.join_host)
+    no_personal_data(w)
+end)
+
+t.test("parts: the hosting PC's log says when no join event came, and when it came after the member showed", function()
+    local w = alone()
+    table.insert(w.game.members, w.ann)
+    w.frames(2.2)
+    t.ok(w.logged("join_host: order: 1 new member%(s%) in the Link Party list, not there 1%.%d s ago; no join event came "
+        .. "before that on this PC"))
+    t.no(w.logged("join_host: the game says"))
+    joined(w)
+    w.frames(1.1)
+    t.ok(w.logged("join_host: the game says a member joined .*; the new member showed in the list %d%.%d s before this "
+        .. "event: too late to hold for it"))
+    no_personal_data(w)
+end)
+
+t.test("parts: the event long before the member shows: the log says the event is first", function()
+    local w = alone()
+    joined(w)
+    w.frames(9)
+    table.insert(w.game.members, w.ann)
+    w.frames(1.2)
+    t.ok(w.logged("the join event %(onJoinMember%) came %d+%.%d s ago, %d%.%d s before that reading: the event is first"))
+end)
+
+t.test("parts: the host's hold has its own switch; off, the events hold nothing and write nothing", function()
+    local w = alone({ config = cfg({ part_join_host = false }) })
+    t.eq(w.game.sdk.hooks.onJoinMember, nil, "nothing watched")
+    table.insert(w.game.members, w.ann)
+    local n = w.game.list_reads
+    w.frames(3)
+    t.ok(w.game.list_reads >= n + 2)
+    t.no(w.logged("join_host: order"))
+    w.toggle("join_host", true)
+    w.frames(1.2)
+    w.toggle("join_host", false)
+    n = w.game.list_reads
+    joined(w)
+    w.frames(3)
+    t.ok(w.game.list_reads >= n + 2, "switched off again: no hold")
+    -- The join pause of the PC that joins does not depend on it.
+    n = w.game.list_reads
+    w.game.sdk.fire("joinSession", { 0, {}, 2, 7, 0 })
+    w.frames(3)
+    t.eq(w.game.list_reads, n)
+end)
+
+t.test("parts: strangers joining a busy lobby all the time cannot keep the list and the hunt (step 5) held for good", function()
+    local w = boot({ config = cfg(), learned = { auto_accept = ACCEPT_QUEST } })
+    w.ann_says_hello()
+    w.frames(1.1)
+    local first, reads, held_from, longest = w.game.list_reads, w.game.list_reads, 0, 0
+    invite(w, ANN_HUNTER, 12)
+    for i = 1, 80 do
+        joined(w, LOBBY_TYPE)
+        w.frames(1)
+        if i % 2 == 0 then w.from_ann("HEARTBEAT", { st = "idle", story = 250, ms = 0, seg = 0, t = 6 }) end
+        if w.game.list_reads > reads then reads, held_from = w.game.list_reads, i end
+        longest = math.max(longest, i - held_from)
+    end
+    t.ok(longest <= 22, "held " .. longest .. " s")
+    t.ok(reads - first >= 12, "read in every pause between holds: " .. reads - first)
+    t.ok(w.logged("evNetJoinMember %(session type 1%) at %+"))
+    t.ok(w.logged("Link Party list read again, and for 5 s no new hold starts"))
+    t.eq(#w.game.called("acceptInviteLinkPartyQuest"), 1, "the invite was accepted")
+end)
+
+t.test("parts: step 5 waits during the host's hold and accepts right after it", function()
+    local w = boot({ config = cfg(), learned = { auto_accept = ACCEPT_QUEST } })
+    w.ann_says_hello()
+    w.frames(1.1)
+    joined(w)
+    invite(w, ANN_HUNTER, 12)
+    w.frames(2)
+    t.eq(#w.game.called("acceptInviteLinkPartyQuest"), 0, "waits")
+    t.ok(w.app.parts.status.auto_accept:find("waits until the join is over"), w.app.parts.status.auto_accept)
+    w.frames(5)
+    t.eq(#w.game.called("acceptInviteLinkPartyQuest"), 1, "accepted")
+
+    -- The same in this PC's own join, and for a leader who was not in the list yet when the invite came.
+    local w2 = boot({ config = cfg({ part_join_host = false }), learned = { auto_accept = ACCEPT_QUEST } })
+    w2.ann_says_hello()
+    w2.frames(1.1)
+    w2.game.sdk.fire("joinSession", { 0, {}, 3, 7, 0 })
+    invite(w2, ANN_HUNTER, 12)
+    w2.game.sdk.fire("joinSessionCallback", { 0, {}, 1, 0, 0 })
+    w2.frames(4)
+    t.eq(#w2.game.called("acceptInviteLinkPartyQuest"), 0, "waits in its own join too")
+    w2.frames(3)
+    t.eq(#w2.game.called("acceptInviteLinkPartyQuest"), 1, "accepted")
+end)
+
+t.test("parts: without evNetJoinMember on this game build the hold still works with onJoinMember; without that too it is "
+    .. "unavailable and nothing else", function()
+    local entry = "evNetJoinMember(app.net_session_manager.SESSION_TYPE, System.Int32, System.Boolean, System.Guid)"
+    local w = alone({ config = cfg(), without = { ["app.MissionManager"] = entry } })
+    t.ok(w.logged("ready: all 66 game entries found, every feature on"))
+    t.ok(w.logged("registry: method not found: app%.MissionManager%.evNetJoinMember.*%(optional, nothing is switched off%)"))
+    local n = w.game.list_reads
+    w.game.sdk.fire("onJoinMember", { 0, {}, 0 })
+    w.frames(4.5)
+    t.eq(w.game.list_reads, n)
+    local w2 = boot({ config = cfg(), without = { ["app.Net_UserInfoManager"] = "onJoinMember" } })
+    t.ok(w2.app.parts.status.join_host:find("^unavailable: 1 of 2 game entries missing"), w2.app.parts.status.join_host)
+    t.ok(w2.app.parts.status.auto_accept:find("^on"), w2.app.parts.status.auto_accept)
 end)

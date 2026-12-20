@@ -2,7 +2,8 @@
 -- more). The game's method always runs unchanged (CALL_ORIGINAL). Arguments are copied as integers (numbers, enum
 -- values, booleans as 1/0), a Guid or a String as its text (kept in memory to match it to a role, never logged), or
 -- kept as the managed object; other value types are not read. With `plain`, objects arrive as their address (an
--- integer) instead, so no game object is handed to Lua: for calls the game makes around a join (game/party.lua).
+-- integer) instead and a Guid is not read, so no game object is handed to Lua: for calls the game makes around a join
+-- (game/party.lua).
 local sdk_env = require("seamless_coop.game.sdk_env")
 
 local M = {}
@@ -55,7 +56,7 @@ end
 -- may be empty). on_call(values, this, names) gets one entry per parameter: an integer for numbers/enums/booleans, a
 -- Guid or String as text, the managed object for reference types, false for null or anything else; `this` is the
 -- object the method runs on (nil for a static one). on_call runs inside the game's call: keep it tiny.
--- plain = true: objects as integer addresses (0 for null), no `this`.
+-- plain = true: objects as integer addresses (0 for null), a Guid or other struct as false, no `this`.
 -- Returns true, "name(params)" or false, reason. Never raises.
 function M.install(sdk, m, expect, on_call, plain)
     local ok, res = pcall(function()
@@ -76,7 +77,7 @@ function M.install(sdk, m, expect, on_call, plain)
                 local values = {}
                 for i, k in ipairs(kinds) do
                     local ptr = args[base + i - 1]
-                    if names[i] == "System.Guid" and ptr ~= nil then
+                    if names[i] == "System.Guid" and ptr ~= nil and not plain then
                         values[i] = sdk_env.guid_to_string(sdk.to_valuetype(ptr, "System.Guid")) or false
                     elseif names[i] == "System.String" and not plain then
                         values[i] = ptr ~= nil and text(sdk.to_managed_object(ptr)) or false

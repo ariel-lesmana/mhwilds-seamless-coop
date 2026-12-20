@@ -17,8 +17,8 @@ local M = {}
 
 -- Step 6 for a first evening is relink_later (the game's own invite, seen working live in a public mod); the
 -- old way, relink (invite and accept calls with no callback), is shown after it as the one to leave off.
-M.ORDER = { "link", "probe", "signatures", "join_pause", "auto_accept", "relink_later", "relink", "follow_story",
-            "follow_states" }
+M.ORDER = { "link", "probe", "signatures", "join_pause", "join_host", "auto_accept", "relink_later", "relink",
+            "follow_story", "follow_states" }
 M.SIGNATURES_FILE = "seamless_coop/logs/signatures.log"
 M.LEARNED_FILE = "seamless_coop/learned.json"
 
@@ -30,6 +30,7 @@ M.LABELS = {
     relink = "Step 6, old way (leave off): invite and accept calls with no callback, which froze another mod",
     follow_story = "Step 7: follow the leader's story by itself (test characters only)",
     join_pause = "Safety: leave the Link Party list alone while this PC joins (Environment Link, Link Party, hunt)",
+    join_host = "Safety: leave the Link Party list alone when someone joins this PC (for the PC that hosts)",
     relink_later = "Step 6: re-link with the game's own Link Party invite once the game allows it (friends press Y)",
     follow_states = "Step 7b: if your world does not follow a step, also record the leader's objective states",
 }
@@ -72,6 +73,9 @@ M.RELINK_WAIT_S = 120   -- step 6 friend: how long the leader's new invite is aw
 M.RELINK_DECIDE_S = 3   -- step 6: who invites when several PCs dropped (the lowest hunter ID)
 M.JOIN_HOLD_S = 5       -- join pause: seconds the hold goes on after the game says it finished joining
 M.JOIN_MAX_S = 60       -- join pause: a joinSession call with no callback stops holding reads after this
+M.HOST_MAX_S = 20       -- host's hold: longest hold when member-joined events keep coming (a busy public lobby)
+M.HOST_REST_S = 5       -- host's hold: after such a longest hold, time in which no new one starts (steps 5 to 7 run)
+M.EVENT_WINDOW_S = 30   -- host's hold, for the log: how close an event and a new member in the list belong together
 M.LATER_WAIT_S = 120    -- step 6b: time for friends to come back after the game's invite (they may press Y by hand)
 M.LATER_TRIES = 3       -- step 6b: invites per drop at most, one per stretch in which the game allows a link
 M.DROP_WINDOW_S = 10    -- step 6b: how close a leave call, flag or friend's word must be to the drop to explain it
@@ -250,10 +254,8 @@ function M.start(app, env)
     -- The hold: from the moment this PC's game calls joinSession (the hook below, also when the join is answered at
     -- once) or its Environment Link flags say it is joining, until JOIN_HOLD_S after it is done. Meanwhile the mod
     -- leaves the Link Party list alone and steps 5 to 7 wait. A joinSession with no callback holds JOIN_MAX_S at most.
-    -- The PC that is being joined has no hold here. The game has join events (Net_UserInfoManager.onJoinMember,
-    -- MissionManager.evNetJoinMember); whether they fire on that PC, and early enough, is not known. There, as
-    -- everywhere, the list is read as plain memory only (game/party.lua), which is what a public mod saw stop the
-    -- crashes in joins on both PCs.
+    -- The PC that is being joined has its own hold (host, below). Everywhere the list is read as plain memory only
+    -- (game/party.lua), which is what a public mod saw stop the crashes in joins on both PCs.
     local join -- { since, open = time of a joinSession not answered yet, flag = the game's flags were set, ended, said }
     local function join_called()
         local now = clock()
@@ -263,7 +265,7 @@ function M.start(app, env)
     local function join_answered()
         if join then join.open, join.ended = nil, clock() end
     end
-    function P.join_wait(now)
+    local function own_join_wait(now)
         if not active("join_pause") then
             join = nil
             return false
@@ -287,6 +289,94 @@ function M.start(app, env)
             math.floor(join.ended - join.since + 0.5), M.JOIN_HOLD_S)
         join = nil
         return false
+    end
+
+    -- The host's hold (part join_host): from the game's own event that a member joined until JOIN_HOLD_S after the last
+    -- such event, the list is left alone and steps 5 to 7 wait. Not known: whether the events fire on the PC that is
+    -- being joined, and whether they come before the game changes the list. list_read() logs that order, from the
+    -- readings before and after the hold: nothing is read during it.
+    -- Every session type counts (which one an Environment Link join is, is not known), so strangers joining a busy
+    -- public lobby may start holds too: HOST_MAX_S and HOST_REST_S keep them from stopping steps 5 to 7.
+    local host          -- { since, last, n = events, seen = { text } }
+    local host_rest = 0 -- no new hold before this time
+    local event         -- the first event since the last reading: { at, what }
+    local reading       -- the last reading: { at, known = { [member] = true } }
+    local showed_at     -- a new member showed in the list at this time with no event before it
+    local function member_event(method)
+        return function(v, _, names)
+            local now, what = clock(), method
+            for i, n in ipairs(names) do
+                if n == "app.net_session_manager.SESSION_TYPE" then
+                    what = what .. (v[i] == resolved["SESSION_TYPE.LINK"] and " (Link Party)"
+                        or " (session type " .. tostring(v[i]) .. ")")
+                end
+            end
+            if not event or (reading and event.at <= reading.at) then event = { at = now, what = what } end
+            if not host and now < host_rest then return end
+            host = host or { since = now, n = 0, seen = {} }
+            host.last, host.n = now, host.n + 1
+            if #host.seen < 4 then
+                host.seen[#host.seen + 1] = string.format("%s at +%.1f s", what, now - host.since)
+            end
+        end
+    end
+    local function host_wait(now)
+        if not active("join_host") then
+            host, host_rest = nil, 0
+            return false
+        end
+        if not host then return false end
+        if not host.said then
+            host.said = true
+            local late = showed_at and host.since - showed_at <= M.EVENT_WINDOW_S
+            log:info("join_host: the game says a member joined (%s): the Link Party list is left alone until %d s after%s",
+                host.seen[1], M.JOIN_HOLD_S, late and string.format("; the new member showed in the list %.1f s before "
+                .. "this event: too late to hold for it", host.since - showed_at) or "")
+            showed_at = nil
+            log:flush() -- in the file before a crash could take it
+        end
+        local quiet, longest = now >= host.last + M.JOIN_HOLD_S, now >= host.since + M.HOST_MAX_S
+        if not quiet and not longest then return true end
+        local text = string.format("held %.1f s for %d join event(s): %s", now - host.since, host.n,
+            table.concat(host.seen, ", "))
+        log:info("join_host: %s; Link Party list read again%s", text, quiet and "" or string.format(
+            ", and for %d s no new hold starts (events keep coming)", M.HOST_REST_S))
+        P.status.join_host = "on, last: " .. text
+        if not quiet then host_rest = now + M.HOST_REST_S end
+        host = nil
+        return false
+    end
+
+    -- true = leave the Link Party list alone now (main.lua's party tick, once a second).
+    function P.join_wait(now)
+        local own, hosted = own_join_wait(now), host_wait(now)
+        return own or hosted
+    end
+
+    -- main.lua: the list was read. Logs, for every new member, when the join event came against when they show.
+    function P.list_read(now, list)
+        local known, new = {}, 0
+        for _, m in ipairs(list) do
+            local key = m.hunter or ("slot " .. tostring(m.index))
+            known[key] = true
+            if reading and not m.self and not reading.known[key] then new = new + 1 end
+        end
+        local before = reading
+        reading = { at = now, known = known }
+        if new == 0 or not active("join_host") then return end
+        local head = string.format("join_host: order: %d new member(s) in the Link Party list, not there %.1f s ago; ",
+            new, now - before.at)
+        if not event or now - event.at > M.EVENT_WINDOW_S then
+            showed_at = now
+            log:info("%sno join event came before that on this PC", head)
+        elseif event.at <= before.at then
+            log:info("%sthe join event (%s) came %.1f s ago, %.1f s before that reading: the event is first", head,
+                event.what, now - event.at, before.at - event.at)
+        else
+            log:info("%sthe join event (%s) came %.1f s ago, %.1f s after that reading: the event is first, or at most "
+                .. "that much late", head, event.what, now - event.at, event.at - before.at)
+        end
+        event = nil -- told; the next new member needs its own
     end
 
     -- Safe moment: not in a story conversation, no cutscene playing. nil when the game can't tell us.
@@ -411,6 +501,10 @@ function M.start(app, env)
         { id = "NRM.joinSession.id", fn = join_called, plain = true },
         { id = "NRM.joinSession.info", fn = join_called, plain = true },
         { id = "NRM.joinSessionCallback", fn = join_answered, plain = true },
+    }
+    HOOKS.join_host = {
+        { id = "Net_UserInfoManager.onJoinMember", fn = member_event("onJoinMember"), plain = true },
+        { id = "MissionManager.evNetJoinMember", fn = member_event("evNetJoinMember"), plain = true },
     }
     local entry_params = {}
     for _, e in ipairs(app.registry.entries) do entry_params[e.id] = e.params end
@@ -558,6 +652,10 @@ function M.start(app, env)
 
     bus:on("quest_invite", function(inv)
         if not active("auto_accept") then return end
+        if join or host then -- the member list may be older than the inviter: decide after the hold (tick5)
+            pending = { inv = inv, deadline = clock() + M.WAIT_SAFE_S }
+            return note5("waits until the join is over", inv)
+        end
         handle_invite(inv)
     end)
 
@@ -1384,7 +1482,8 @@ function M.start(app, env)
 
     -- What each act does by itself, said once when it is switched on (an unattended start reads these lines).
     local function armed_text(name)
-        if not feats.acts.on and name ~= "follow_story" and name ~= "follow_states" and name ~= "join_pause" then
+        if not feats.acts.on and name ~= "follow_story" and name ~= "follow_states" and name ~= "join_pause"
+            and name ~= "join_host" then
             return "acts unavailable: " .. tostring(feats.acts.reason)
         end
         if name == "auto_accept" then
@@ -1404,6 +1503,8 @@ function M.start(app, env)
                 .. "objective states, forward only"
         elseif name == "join_pause" then
             return "leaves the Link Party list alone while this PC joins Environment Link or a session, and 5 s after"
+        elseif name == "join_host" then
+            return "leaves the Link Party list alone from the game's event that a member joined until 5 s after it"
         end
         if leads() then return "leads: sends this PC's story steps to the friends, records none" end
         return "acts by itself at safe moments through the game's own story routines, forward only"
@@ -1414,7 +1515,7 @@ function M.start(app, env)
         link_summary()
         probe_sync()
         signatures_once()
-        for _, name in ipairs({ "join_pause", "auto_accept", "relink", "relink_later", "follow_story", "follow_states" }) do
+        for _, name in ipairs({ "join_pause", "join_host", "auto_accept", "relink", "relink_later", "follow_story", "follow_states" }) do
             local on = active(name) == true
             if last_switch[name] ~= on then
                 last_switch[name] = on
@@ -1432,10 +1533,10 @@ function M.start(app, env)
         end
     end)
     -- Every step on its own task: the scheduler switches a task off after 5 faults, and a fault in step 6 or 7 must
-    -- never take the hunt (step 5) with it. All wait while the game joins (P.join_wait, also in main.lua).
+    -- never take the hunt (step 5) with it. All wait during a hold (P.join_wait, also in main.lua).
     local function step(name, tick, off)
         app.sched:every("step " .. name, 1.0, function(now)
-            if not active(name) then off() elseif not join then tick(now) end
+            if not active(name) then off() elseif not (join or host) then tick(now) end
         end)
     end
     step("auto_accept", tick5, function() pending, accepting = nil, nil end)

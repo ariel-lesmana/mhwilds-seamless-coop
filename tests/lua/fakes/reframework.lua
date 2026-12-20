@@ -404,11 +404,17 @@ function M.game(opts)
             ["getProgressId()"] = function() return g.progress end,
             ["getPartySyncProgressId()"] = function() return 0 end,
             ["getEnableMissionController(app.MissionIDList.ID)"] = function(_, mission) return g.controllers[mission] end,
+            ["evNetJoinMember(app.net_session_manager.SESSION_TYPE, System.Int32, System.Boolean, System.Guid)"] = {
+                params = { M.ptype("app.net_session_manager.SESSION_TYPE", "enum"), M.ptype("System.Int32"),
+                           M.ptype("System.Boolean"), GUID }, fn = function() end },
             ["getCanPartySyncInfoInCurrentStage()"] = function() return g.can_sync end,
         } },
         ["app.NetworkManager"] = { fields = { _Party = true, _RequestManager = true, _UserInfoManager = M.OFF.uim } },
         ["System.Guid"] = { fields = { Empty = M.ZERO } },
-        ["app.Net_UserInfoManager"] = { fields = { _mlkInfo = M.OFF.link } },
+        ["app.Net_UserInfoManager"] = { fields = { _mlkInfo = M.OFF.link }, methods = {
+            -- the real parameters are not known yet; the mod needs none of them
+            onJoinMember = { params = { M.ptype("app.Net_UserInfo", "obj") }, fn = function() end },
+        } },
         ["app.net_session_manager.SESSION_TYPE"] = { fields = { LINK = g.link_value } },
         ["app.Net_UserInfoList"] = { fields = { _ListInfo = M.OFF.list, sessionType = M.OFF.session } },
         ["app.Net_UserInfo"] = { methods = {

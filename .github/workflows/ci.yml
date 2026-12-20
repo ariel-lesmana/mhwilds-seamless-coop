@@ -99,8 +99,10 @@ jobs:
           - Joins: another public mod saw the game crash during or right after a join, on the joining and on the
             hosting PC, while a mod handled the Link Party list as game objects; with the list read as plain memory
             it saw none in 8 joins. This build reads it as plain memory on every PC, and the PC that joins leaves it
-            alone until 5 s after the join. That lowers the risk; no two PCs have shown that it removes it. If the
-            game freezes: end it in Task Manager, start it again, and send the zip from `collect-logs.ps1`.
+            alone until 5 s after the join; the hosting PC too, if the game tells it that someone joined ("Safety: leave
+            the Link Party list alone when someone joins this PC", on already). That lowers the risk; no two PCs have
+            shown that it removes it. If the game freezes: end it in Task Manager, start it again, and send the zip from
+            `collect-logs.ps1`.
           - The hunt (step 5) does not need steps 6 and 7: it stays on when they are off or have stopped for the session.
           - Needs REFramework nightly-01476; `install-mod.ps1` downloads it from praydog/REFramework-nightly and checks
             its SHA-256. Made for Monster Hunter Wilds Ver.1.43 (Steam build 26623353).

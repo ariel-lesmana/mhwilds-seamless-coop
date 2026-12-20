@@ -32,6 +32,7 @@ M.DEFAULTS = {
     part_follow_story = false, -- step 7: follow the leader's story through the game's routines, forward only
     follow_lead = false,       -- step 7: this PC leads (sends its story steps, never records a friend's)
     part_join_pause = true,    -- the Link Party list is left alone while this PC joins (a public mod saw crashes from it)
+    part_join_host = true,     -- the same on the PC that is being joined, from the game's own member-joined events
     part_relink_later = false, -- step 6b: the game's own invite at the next moment it allows a link, at every story drop
     part_follow_states = true, -- step 7b: if your world does not follow a step, also the leader's objective states
     test_characters = {},      -- hunter IDs marked in the panel as test characters (steps 5 to 7 act only on these)
@@ -66,6 +67,7 @@ local RULES = {
     part_follow_story = { type = "boolean" },
     follow_lead = { type = "boolean" },
     part_join_pause = { type = "boolean" },
+    part_join_host = { type = "boolean" },
     part_relink_later = { type = "boolean" },
     part_follow_states = { type = "boolean" },
     test_characters = { list = "^%x%x%x%x%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x$", max = 3 },

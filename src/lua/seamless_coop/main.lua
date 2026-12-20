@@ -189,7 +189,7 @@ function M.start(env)
     app.report = build_check.resolve(registry, sdk_env.new(env.sdk))
     app.decision = build_check.decide(registry, app.report, app.build.status)
     for _, f in ipairs(app.report.failures) do logger:warn("registry: %s [%s]", f.reason, f.feature) end
-    for _, reason in ipairs(app.report.absent) do logger:info("registry: %s (optional: the log says \"?\" there)", reason) end
+    for _, reason in ipairs(app.report.absent) do logger:info("registry: %s (optional, nothing is switched off)", reason) end
     logger:info("game build %s (%s), REFramework %s, seamless_net %s", tostring(steam_build or "?"), app.build.status,
         app.ref, app.plugin_version or "not loaded")
     -- The Diagnostics check as one plain line, for a start nobody watches (title-check.ps1 reads it).
@@ -266,9 +266,12 @@ function M.start(env)
     if app.party then
         local last_sig, next_refresh = nil, 0
         sched:every("party", 1.0, function(now)
-            -- The Link Party list is left alone while the mod is off and while this PC joins (parts.lua P.join_wait).
+            -- The Link Party list is left alone while the mod is off, and while this PC joins or is joined (parts.lua
+            -- P.join_wait).
             if not cfg:get("enabled") or app.parts.join_wait(now) then return end
-            local members = app.party.members(now) or {}
+            local members = app.party.members(now)
+            if members then app.parts.list_read(now, members) end
+            members = members or {}
             app.members = members
             for _, m in ipairs(members) do
                 if m.self then app.self_hunter = m.hunter end
