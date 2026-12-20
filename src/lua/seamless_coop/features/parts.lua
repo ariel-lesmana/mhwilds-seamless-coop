@@ -15,7 +15,9 @@ local signatures = require("seamless_coop.game.signatures")
 
 local M = {}
 
-M.ORDER = { "link", "probe", "signatures", "join_pause", "auto_accept", "relink", "relink_later", "follow_story",
+-- Step 6 for a first evening is relink_later (the game's own invite, seen working live in a public mod); the
+-- old way, relink (invite and accept calls with no callback), is shown after it as the one to leave off.
+M.ORDER = { "link", "probe", "signatures", "join_pause", "auto_accept", "relink_later", "relink", "follow_story",
             "follow_states" }
 M.SIGNATURES_FILE = "seamless_coop/logs/signatures.log"
 M.LEARNED_FILE = "seamless_coop/learned.json"
@@ -25,10 +27,10 @@ M.LABELS = {
     probe = "Step 4: research probe (writes a trace)",
     signatures = "Step 4: list the game calls steps 5 to 7 need (read only, once per start)",
     auto_accept = "Step 5: join the leader's hunt by itself",
-    relink = "Step 6: stay linked through the story by itself",
+    relink = "Step 6, old way (leave off): invite and accept calls with no callback, which froze another mod",
     follow_story = "Step 7: follow the leader's story by itself (test characters only)",
     join_pause = "Safety: read no Link Party list while the game joins (Environment Link, Link Party, hunt)",
-    relink_later = "Step 6b: re-link by the game's own invite at the next moment it allows a link",
+    relink_later = "Step 6: re-link with the game's own Link Party invite once the game allows it (friends press Y)",
     follow_states = "Step 7b: if your world does not follow a step, also record the leader's objective states",
 }
 M.LEAD_LABEL = "Step 7: this PC leads the story (sends its steps, never records a friend's; tick on one PC only)"

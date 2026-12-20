@@ -90,6 +90,13 @@ jobs:
           only, and the install copies the save folder first.
 
           - In game: Insert > Script Generated UI > Seamless Co-op > Test parts: one switch per step.
+          - Everyone installs this same build: builds of another version refuse each other.
+          - Step 6 is the game's own Link Party invite, sent once the game allows a link again; friends press Y on
+            the game's notice. "Step 6, old way" (invite and accept calls with no callback, which froze or crashed
+            another public mod) stays off.
+          - Joins: another public mod saw the game crash during or right after a join while a mod read the Link Party
+            list. This build reads no such list during a join and 5 s after; that lowers the risk, it does not remove
+            it. If the game freezes: end it in Task Manager, start it again, and send the zip from `collect-logs.ps1`.
           - Needs REFramework nightly-01476; `install-mod.ps1` downloads it from praydog/REFramework-nightly and checks
             its SHA-256. Made for Monster Hunter Wilds Ver.1.43 (Steam build 26623353).
           - Install: put the zip and the three scripts in one folder, quit the game, then in PowerShell
