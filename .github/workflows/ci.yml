@@ -101,7 +101,7 @@ jobs:
             it saw none in 8 joins. This build reads it as plain memory on every PC, and the PC that joins leaves it
             alone until 5 s after the join. That lowers the risk; no two PCs have shown that it removes it. If the
             game freezes: end it in Task Manager, start it again, and send the zip from `collect-logs.ps1`.
-          - The hunt (step 5) works on its own: with steps 6 and 7 off, or after they stopped for the session.
+          - The hunt (step 5) does not need steps 6 and 7: it stays on when they are off or have stopped for the session.
           - Needs REFramework nightly-01476; `install-mod.ps1` downloads it from praydog/REFramework-nightly and checks
             its SHA-256. Made for Monster Hunter Wilds Ver.1.43 (Steam build 26623353).
           - Install: put the zip and the three scripts in one folder, quit the game, then in PowerShell

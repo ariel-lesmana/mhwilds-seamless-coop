@@ -20,6 +20,11 @@ Every act needs, at the moment it would call (`features/parts.lua` `act_gate`, s
 or `NOT READY: N of 65 game entries missing, features off: ...` with a `registry:` line per missing entry above it.
 Then, once the game has its Link Party list: `party: Link Party list read as plain memory: N slots, M in use`, and once
 you are in it: `party: your own hunter ID is there, read from ...`.
+
+**Seen at the title screen** (20 Dec 2026, one PC, game build 26623353, the released test8 zip): all 65 entries found;
+the Link Party list read as plain memory (4 slots, 0 in use); `dev_member_check` (off by default) made one member of
+the mod's own, filled it through the game's setters and read 11 of 11 fields back the same, the hunter ID getter too.
+Not seen: a real Link Party member, a join, anything between two PCs.
 Each act switched on says once what it will do by itself (`auto_accept: on, acts by itself ...`).
 
 **Saves:** the mod never writes save files itself; seamless_net only reads the save folder to copy it at launch. What
