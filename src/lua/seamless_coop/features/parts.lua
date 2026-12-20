@@ -29,7 +29,7 @@ M.LABELS = {
     auto_accept = "Step 5: join the leader's hunt by itself",
     relink = "Step 6, old way (leave off): invite and accept calls with no callback, which froze another mod",
     follow_story = "Step 7: follow the leader's story by itself (test characters only)",
-    join_pause = "Safety: read no Link Party list while the game joins (Environment Link, Link Party, hunt)",
+    join_pause = "Safety: leave the Link Party list alone while this PC joins (Environment Link, Link Party, hunt)",
     relink_later = "Step 6: re-link with the game's own Link Party invite once the game allows it (friends press Y)",
     follow_states = "Step 7b: if your world does not follow a step, also record the leader's objective states",
 }
@@ -70,7 +70,7 @@ M.ACCEPT_CHECK_S = 30   -- step 5 and 6 accepts: time for the game to show the r
 M.INVITE_CHECK_S = 60   -- step 6 invite: time for a friend to come back into Environment Link
 M.RELINK_WAIT_S = 120   -- step 6 friend: how long the leader's new invite is awaited
 M.RELINK_DECIDE_S = 3   -- step 6: who invites when several PCs dropped (the lowest hunter ID)
-M.JOIN_HOLD_S = 5       -- join pause: seconds without member reads after the game says it finished joining
+M.JOIN_HOLD_S = 5       -- join pause: seconds the hold goes on after the game says it finished joining
 M.JOIN_MAX_S = 60       -- join pause: a joinSession call with no callback stops holding reads after this
 M.LATER_WAIT_S = 120    -- step 6b: time for friends to come back after the game's invite (they may press Y by hand)
 M.LATER_TRIES = 3       -- step 6b: invites per drop at most, one per stretch in which the game allows a link
@@ -78,6 +78,7 @@ M.DROP_WINDOW_S = 10    -- step 6b: how close a leave call, flag or friend's wor
 M.WORLD_CHECK_S = 5     -- step 7: seconds after a recorded step before your active objectives are compared
 M.WORLD_STABLE_S = 3    -- step 7: the leader's list must be this old (not changing) to compare with it
 M.WORLD_WAIT_S = 30     -- step 7: how long a difference may last before it counts as "did not follow"
+M.CLEAR_WAIT_S = 30     -- step 7: how long after a recorded mission clear your story point may take to move
 -- Step 6b's invite as the public ZachAR3/MH-Wilds-SC mod (MIT) makes it; learned from reading it, no code copied.
 M.MENU_FROM = "as the public ZachAR3/MH-Wilds-SC mod makes this call (seen working live 21-22 Nov 2026)"
 
@@ -117,7 +118,7 @@ function M.start(app, env)
                 acts = { auto_accept = acts.act("auto_accept", log), relink = acts.act("relink", log),
                          follow_story = acts.act("follow", log), relink_later = acts.act("relink_later", log),
                          follow_states = acts.act("follow_states", log) },
-                hooked_ids = {}, world = { states = false, peer_en = {} } }
+                hooked_ids = {}, world = { states = false, peer_en = {}, older = {} } }
     app.parts = P
 
     -- Learned recipes (roles and values only) survive restarts.
@@ -179,12 +180,14 @@ function M.start(app, env)
         if ok then return v end
         return nil
     end
+    local held = {} -- the two long-lived network objects, kept so one wrapper serves every question
     local function nm_field(id)
         local nm = sdk.get_managed_singleton("app.NetworkManager")
         local f = resolved[id]
         if not nm or not f then return nil end
         local ok, v = pcall(f.get_data, f, nm)
-        return ok and v or nil
+        held[id] = ok and v or nil
+        return held[id]
     end
     local function net_party() return nm_field("NetworkManager._Party") end
     local function nrm() return nm_field("NetworkManager._RequestManager") end
@@ -193,10 +196,9 @@ function M.start(app, env)
         local ok, v = pcall(obj.get_field, obj, name)
         return ok and v or nil
     end
-    -- A member's two IDs as the game's Guid values, by role.
-    local function ids_of(ui)
-        return { ["inviter.hunter"] = rcall("Net_UserInfo.get_HunterId", ui),
-                 ["inviter.user"] = rcall("Net_UserInfo.get_UserId", ui) }
+    -- A member's two IDs as the game's Guid values (copies from the last reading), by role.
+    local function ids_of(m)
+        return { ["inviter.hunter"] = m.hunter_id, ["inviter.user"] = m.user_id }
     end
     local function id_texts(ids)
         local out = {}
@@ -205,7 +207,7 @@ function M.start(app, env)
     end
     local function own_stage()
         local me = self_member()
-        local v = me and math.tointeger(rcall("Net_UserInfo.get_FieldId", me.ui))
+        local v = me and me.stage
         if v and v >= 0 then return v end
         return nil
     end
@@ -245,38 +247,43 @@ function M.start(app, env)
         return rcall("MissionManager.getEnableMissionController", sdk.get_managed_singleton("app.MissionManager"), mission)
     end
 
-    -- The game is joining: its Environment Link flags say so, or a joinSession call was seen without its callback
-    -- yet (at most JOIN_MAX_S). While it does, and JOIN_HOLD_S after, the mod reads no Link Party list, the acts touch
-    -- no member, and the member objects from the last reading are let go (main.lua, the ticks below). A public mod
-    -- traced game crashes during or right after joins to reading those lists through REFramework objects.
-    local join_since, join_until, join_seen
+    -- The hold: from the moment this PC's game calls joinSession (the hook below, also when the join is answered at
+    -- once) or its Environment Link flags say it is joining, until JOIN_HOLD_S after it is done. Meanwhile the mod
+    -- leaves the Link Party list alone and steps 5 to 7 wait. A joinSession with no callback holds JOIN_MAX_S at most.
+    -- Nothing tells the PC that is being joined; there, as everywhere, the list is read as plain memory only
+    -- (game/party.lua), which is what a public mod saw stop the crashes in joins on both PCs.
+    local join -- { since, open = time of a joinSession not answered yet, flag = the game's flags were set, ended, said }
+    local function join_called()
+        local now = clock()
+        join = join or { since = now }
+        join.open, join.ended = now, nil
+    end
+    local function join_answered()
+        if join then join.open, join.ended = nil, clock() end
+    end
     function P.join_wait(now)
         if not active("join_pause") then
-            join_since, join_until = nil, nil
+            join = nil
             return false
         end
         local np = net_party()
-        local why
-        if rcall("Net_Party.get_IsJoiningSync", np) == true or rcall("Net_Party.get_IsJoiningSyncToLoad", np) == true then
-            why = "the game is joining Environment Link"
-        elseif join_seen and not join_seen.done and now - join_seen.at < M.JOIN_MAX_S then
-            why = "the game is joining a session (joinSession)"
+        local flag = rcall("Net_Party.get_IsJoiningSync", np) == true or rcall("Net_Party.get_IsJoiningSyncToLoad", np) == true
+        if flag then
+            join = join or { since = now }
+            join.flag, join.ended = true, nil
         end
-        if why then
-            join_until = nil
-            if not join_since then
-                join_since = now
-                for _, m in ipairs(app.members or {}) do m.ui = nil end -- no game object held through the join
-                log:info("party: %s: no Link Party list read until it is done", why)
-            end
-            return true
+        if not join then return false end
+        if join.open and now - join.open >= M.JOIN_MAX_S then join.open = nil end
+        if not flag and not join.open then join.ended = join.ended or now end
+        if not join.said then
+            join.said = true
+            log:info("party: the game is joining %s: the Link Party list is left alone until it is done",
+                join.flag and "Environment Link" or "a session (joinSession)")
         end
-        if not join_since then return false end
-        join_until = join_until or now + M.JOIN_HOLD_S
-        if now < join_until then return true end
+        if flag or join.open or now < join.ended + M.JOIN_HOLD_S then return true end
         log:info("party: the game finished joining after %d s, then %d s held: Link Party list read again",
-            math.floor(now - join_since - M.JOIN_HOLD_S + 0.5), M.JOIN_HOLD_S)
-        join_since, join_until = nil, nil
+            math.floor(join.ended - join.since + 0.5), M.JOIN_HOLD_S)
+        join = nil
         return false
     end
 
@@ -331,7 +338,7 @@ function M.start(app, env)
         local np = net_party()
         for _, m in ipairs(members()) do
             if not m.self then
-                local ids = ids_of(m.ui)
+                local ids = ids_of(m)
                 local ctx = { guids = id_texts(ids), strings = {}, objects = {}, ints = {} }
                 for _, role in ipairs({ "inviter.hunter", "inviter.user" }) do
                     local g = ids[role]
@@ -367,9 +374,9 @@ function M.start(app, env)
     local HOOKS = {
         auto_accept = {
             { id = "Net_Party.addQuestInviteNotify", fn = function(v)
-                local hunter = v[1] and sdk_env.guid_to_string(rcall("Net_UserInfo.get_HunterId", v[1]))
-                bus:post("quest_invite", { hunter = hunter, mission = v[2], ui = v[1] or nil })
-            end },
+                local m = app.party.ids(v[1]) or {}
+                bus:post("quest_invite", { hunter = m.hunter, ids = ids_of(m), mission = v[2] })
+            end, plain = true },
             { id = "NRM.acceptInviteLinkPartyQuest", fn = hand("auto_accept", "NRM.acceptInviteLinkPartyQuest") },
             { id = "Net_Party.checkAndAcceptSyncQuest", fn = hand("auto_accept", "Net_Party.checkAndAcceptSyncQuest") },
         },
@@ -399,9 +406,9 @@ function M.start(app, env)
     HOOKS.relink_later = HOOKS.relink
     -- Join pause: watched only, never a game call in here.
     HOOKS.join_pause = {
-        { id = "NRM.joinSession.id", fn = function() join_seen = { at = clock() } end },
-        { id = "NRM.joinSession.info", fn = function() join_seen = { at = clock() } end },
-        { id = "NRM.joinSessionCallback", fn = function() if join_seen then join_seen.done = clock() end end },
+        { id = "NRM.joinSession.id", fn = join_called, plain = true },
+        { id = "NRM.joinSession.info", fn = join_called, plain = true },
+        { id = "NRM.joinSessionCallback", fn = join_answered, plain = true },
     }
     local entry_params = {}
     for _, e in ipairs(app.registry.entries) do entry_params[e.id] = e.params end
@@ -414,7 +421,7 @@ function M.start(app, env)
         for _, h in ipairs(HOOKS[name]) do
             if resolved[h.id] and not P.hooked_ids[h.id] then
                 P.hooked_ids[h.id] = true
-                local ok, sig = watch.install(sdk, resolved[h.id], entry_params[h.id], h.fn)
+                local ok, sig = watch.install(sdk, resolved[h.id], entry_params[h.id], h.fn, h.plain)
                 if ok then
                     log:info("%s: watching %s", tag_of(name), sig)
                 else
@@ -489,7 +496,6 @@ function M.start(app, env)
 
     -- Step 5 -----------------------------------------------------------------------------------------------------
     local A5 = P.acts.auto_accept
-    local recent = {}   -- invites of the last 2 minutes (for learning from an accept by hand)
     local pending       -- one invite waiting for a safe moment
     local accepting     -- the accept the game is answering: { g, mission, who, until }
     local function note5(text, inv)
@@ -499,7 +505,7 @@ function M.start(app, env)
 
     local function accept_now(inv)
         local m = member_by_hunter(inv.hunter)
-        local ids = ids_of(m and m.ui or inv.ui)
+        local ids = m and ids_of(m) or inv.ids
         local np = net_party()
         local role, how, yes = acts.ask_one(ids, { "inviter.hunter", "inviter.user" }, function(g)
             return rcall("Net_Party.isRecvInviteQuest", np, g)
@@ -550,9 +556,6 @@ function M.start(app, env)
 
     bus:on("quest_invite", function(inv)
         if not active("auto_accept") then return end
-        inv.at = clock()
-        recent[#recent + 1] = inv
-        while #recent > 4 or (recent[1] and recent[1].at < inv.at - 120) do table.remove(recent, 1) end
         handle_invite(inv)
     end)
 
@@ -560,7 +563,7 @@ function M.start(app, env)
         if accepting then
             local still = rcall("Net_Party.isRecvInviteQuest", net_party(), accepting.g)
             local me = self_member()
-            local in_quest = me and rcall("Net_UserInfo.get_IsQuest", me.ui)
+            local in_quest = me and me.in_quest
             -- Taken = the game no longer lists the invite. Whether this PC shows "in a quest" is reported, not required
             -- (that flag on the Link Party's own entry is not shown to follow a quest join yet).
             if still == false then
@@ -620,7 +623,7 @@ function M.start(app, env)
 
     -- Which of member m's IDs the game lists an Environment Link invite under (read only): role, Guid, how | nil.
     local function sync_invite(m)
-        local ids = ids_of(m.ui)
+        local ids = ids_of(m)
         local np = net_party()
         local role, how = acts.ask_one(ids, { "inviter.hunter", "inviter.user" }, function(g)
             return rcall("Net_Party.isRecvInviteSync", np, g)
@@ -642,7 +645,7 @@ function M.start(app, env)
                 end
                 if r == "self.stage" then return own_stage(), "your stage is not known" end
                 return nil, "unknown role"
-            end, { empty_guid = from, ["self.stage"] = "read from your game (Net_UserInfo.get_FieldId)" })
+            end, { empty_guid = from, ["self.stage"] = "read from your game (Net_UserParam.FieldId)" })
         if not ok then
             note6("could not invite the party back (" .. tostring(res) .. "): " .. fallback())
             return
@@ -1049,7 +1052,7 @@ function M.start(app, env)
             return arm_accept({ p }, "friend " .. p.log_id .. " left Environment Link for a story event")
         end
         if msg.t == "OBJECTIVES" then
-            P.world.peer_en[p.id] = { m = msg.d.m, en = msg.d.en, at = clock() }
+            P.world.peer_en[p.id] = { m = msg.d.m, en = msg.d.en, cl = msg.d.cl or {}, at = clock() }
             return
         end
         if msg.t ~= "STORY_STEP" then return end
@@ -1077,7 +1080,8 @@ function M.start(app, env)
         if P.leader == p.id then P.leader = nil end
     end)
     bus:on("peer_state", function(p)
-        if p.state ~= "compatible" then drop_steps(p.id .. "/", "the friend is " .. p.state) end
+        if p.state ~= "compatible" then return drop_steps(p.id .. "/", "the friend is " .. p.state) end
+        P.world.sent = nil -- someone joined or came back: the leader sends its objective lists again
     end)
 
     -- Records one leader step through the follower's own controller of that mission. Returns true if called.
@@ -1136,8 +1140,16 @@ function M.start(app, env)
             A7:stop(P.follow.stopped)
             return
         end
+        if s.k == "mission_clear" then
+            -- The call alone does not show that the story moved: clear_check compares the two story points.
+            log:info("follow: mission clear called; your story point %d before, %d right after; compared with the "
+                .. "leader's for up to %d s", before, after, M.CLEAR_WAIT_S)
+            P.world.check = nil
+            P.world.clear = { from = item.from:match("^(.-)/"), before = before, deadline = clock() + M.CLEAR_WAIT_S }
+            return
+        end
         A7:outcome(true, string.format("recorded; your story point %d before, %d after", before, after))
-        if feats.world_check.on and s.k == "objective" then
+        if feats.world_check.on then
             local now = clock()
             P.world.check = { from = item.from:match("^(.-)/"), mission = mission, ps = s.ps, objective = s.a[2],
                               at = now + M.WORLD_CHECK_S, deadline = now + M.WORLD_WAIT_S }
@@ -1181,9 +1193,12 @@ function M.start(app, env)
         A7b:outcome(true, string.format("recorded; your story point %d before, %d after", before, after))
     end
 
-    -- Step 7, read only: your active objectives against the leader's, after a recorded step. Different for longer than
-    -- WORLD_WAIT_S = your world did not follow: next way 7b (record what the leader has active, then its states);
-    -- different again after 7b = following stops for the session.
+    -- Step 7: your active objectives against the leader's, after a recorded step. Your world follows when everything the
+    -- leader has active is active here too, or already cleared here (you are a step ahead). Something missing for longer
+    -- than WORLD_WAIT_S = it did not follow: next way 7b (record what the leader has active, then its states); still
+    -- missing after 7b = following stops for the session.
+    -- An older objective still open here (you joined late, or your mission started after the leader's first steps) never
+    -- stops following: if the leader cleared it, 7b clears it here too, once; else it stays yours to finish.
     local function world_check(now)
         local c = P.world.check
         if not c or now < c.at or #P.follow.queue > 0 or P.safe() ~= true then return end
@@ -1191,9 +1206,13 @@ function M.start(app, env)
         local ctrl = controller(c.mission)
         local mine = ctrl and int_list(rcall("MissionController.getEnableObjectiveIdList", ctrl))
         local comparable = theirs and theirs.m == c.mission and mine and now - theirs.at >= M.WORLD_STABLE_S
-        if comparable and follow_story.same_set(mine, theirs.en) then
+        local cleared = comparable and int_list(rcall("MissionController.getClearObjectiveList", ctrl)) or {}
+        local missing = comparable and follow_story.missing(follow_story.missing(theirs.en, mine), cleared) or {}
+        local older = comparable and follow_story.missing(mine, theirs.en) or {}
+        local way = P.world.states and "step 7b: clears and states" or "step 7: objective clears alone"
+        if comparable and #missing == 0 and #older == 0 then
             log:info("follow: world check: your world follows the leader's: active objectives %s match (%s)",
-                args_text(mine), P.world.states and "step 7b: clears and states" or "step 7: objective clears alone")
+                args_text(mine), way)
             P.world.check = nil
             return
         end
@@ -1205,9 +1224,39 @@ function M.start(app, env)
                 or "the leader sent no list for this mission")
             return
         end
+        local from = util.short_id(c.from)
+        local use_states = active("follow_states") and not A7b.stopped
+        local function state(o, st, why)
+            P.record_state({ step = { k = "objective_state", a = { c.mission, o, st }, ps = c.ps }, why = why }, ctrl, from)
+        end
+        local function again()
+            P.world.check = { from = c.from, mission = c.mission, ps = c.ps, objective = c.objective,
+                              at = now + M.WORLD_CHECK_S, deadline = now + M.WORLD_WAIT_S }
+        end
+        if #missing == 0 then
+            local done = {}
+            for _, o in ipairs(older) do
+                local key = c.mission .. ":" .. o
+                if follow_story.has(theirs.cl, o) and use_states and not P.world.older[key] then
+                    P.world.older[key] = true -- one try each, never again this session
+                    done[#done + 1] = o
+                end
+            end
+            if #done > 0 then
+                log:info("follow: world check: your world has what the leader has active %s; older objectives %s are still "
+                    .. "open here and cleared at the leader's: clearing them too (step 7b)", args_text(theirs.en), args_text(done))
+                for _, o in ipairs(done) do
+                    state(o, resolved["OBJECTIVE_STATE.CLEAR"], "the leader's own list of cleared objectives")
+                end
+                return again()
+            end
+            log:info("follow: world check: your world follows the leader's: active objectives %s are there (%s)%s",
+                args_text(theirs.en), way, #older > 0 and ("; open only here: " .. args_text(older) .. ", yours to finish") or "")
+            return
+        end
         local head = string.format("your world did not follow the leader's: your active objectives %s, the leader's %s",
             args_text(mine), args_text(theirs.en))
-        if P.world.states or not active("follow_states") or A7b.stopped then
+        if P.world.states or not use_states then
             local why = head .. (P.world.states and "; step 7b did not move it either" or "; step 7b is off")
             A7:stop(why)
             P.follow.stopped, P.follow.queue = why, {}
@@ -1218,31 +1267,67 @@ function M.start(app, env)
         log:info("follow: world check: %s. Next way, step 7b: recording the cleared objective's state and the objectives "
             .. "the leader has active, then the leader's objective states", head)
         -- The objective the leader's recorded step cleared, if still active here, then what the leader has active.
-        local from = util.short_id(c.from)
-        local function state(o, st, why)
-            P.record_state({ step = { k = "objective_state", a = { c.mission, o, st }, ps = c.ps }, why = why }, ctrl, from)
-        end
         if follow_story.has(mine, c.objective) then
             state(c.objective, resolved["OBJECTIVE_STATE.CLEAR"], "the objective the leader's recorded step cleared")
         end
-        for _, o in ipairs(theirs.en) do
-            if not follow_story.has(mine, o) then state(o, resolved["OBJECTIVE_STATE.ENABLE"], "the leader's active objectives") end
-        end
-        P.world.check = { from = c.from, mission = c.mission, ps = c.ps, objective = c.objective,
-                          at = now + M.WORLD_CHECK_S, deadline = now + M.WORLD_WAIT_S }
+        for _, o in ipairs(missing) do state(o, resolved["OBJECTIVE_STATE.ENABLE"], "the leader's active objectives") end
+        again()
     end
 
-    -- Step 7: this PC's active objectives of its mission, sent to the friends whenever they change (world check).
+    -- Step 7, read only: did a recorded mission clear move this save's story as far as the leader's? If not, every later
+    -- step would be refused as "behind" without a word why, so the panel says it (P.world.behind) until they match again.
+    local function clear_check(now)
+        local own = app.story_point()
+        local function leader_story(id)
+            local p = app.link.peers[id]
+            return p and coop.peer_story(p)
+        end
+        local b = P.world.behind
+        if b then
+            local theirs = leader_story(b.from)
+            if own >= 0 and theirs and own >= theirs then
+                log:info("follow: your story point is %d, the leader's %d: the leader's steps are followed again", own, theirs)
+                P.world.behind = nil
+            end
+        end
+        local c = P.world.clear
+        if not c or own < 0 then return end
+        local theirs = leader_story(c.from)
+        if theirs and own == theirs and own > c.before then
+            log:info("follow: the game did it: the mission clear moved your story point from %d to %d, the same as the "
+                .. "leader's", c.before, own)
+            P.world.clear, P.world.behind = nil, nil
+            return
+        end
+        if now < c.deadline then return end
+        P.world.clear = nil
+        if not theirs then
+            log:info("follow: mission clear: your story point went from %d to %d; the leader's is not known", c.before, own)
+        elseif own < theirs then
+            P.world.behind = { from = c.from, text = string.format("the mission clear did not move your story as far as the "
+                .. "leader's (yours %d, theirs %d): finish this mission yourself; until then the leader's steps are not "
+                .. "recorded here, and the hunt (step 5) still works once you are at the same point", own, theirs) }
+            log:warn("follow: %s", P.world.behind.text)
+        else
+            log:info("follow: mission clear: your story point went from %d to %d, the leader's is %d", c.before, own, theirs)
+        end
+    end
+
+    -- Step 7: this PC's active and cleared objectives of its mission, sent to the friends whenever they change (world
+    -- check).
     local function send_objectives()
         local mission = P.my_mission
         local ctrl = mission and controller(mission)
         local en = ctrl and int_list(rcall("MissionController.getEnableObjectiveIdList", ctrl))
         if not en then return end
-        local key = mission .. ":" .. table.concat(en, ",")
+        local cl = int_list(rcall("MissionController.getClearObjectiveList", ctrl)) or {}
+        local key = mission .. ":" .. table.concat(en, ",") .. ":" .. table.concat(cl, ",")
         if key == P.world.sent then return end
         P.world.sent = key
         for _, p in pairs(app.link.peers) do
-            if p.state == "compatible" then app.link:send(p, "OBJECTIVES", { m = mission, en = json.array(en) }) end
+            if p.state == "compatible" then
+                app.link:send(p, "OBJECTIVES", { m = mission, en = json.array(en), cl = json.array(cl) })
+            end
         end
     end
 
@@ -1260,6 +1345,7 @@ function M.start(app, env)
         end
         local ok, why = follow_gate()
         P.status.follow_story = P.follow.stopped and ("stopped: " .. P.follow.stopped)
+            or (P.world.behind and "behind: " .. P.world.behind.text)
             or (ok and leads() and string.format("ready, leads: sends your story steps (%d sent), records none", P.step_q))
             or (ok and string.format("ready, acts at safe moments (%d queued, %d recorded, %d refused)",
                 #P.follow.queue, A7.calls, P.follow.stats.refused) or ("refused: " .. why))
@@ -1268,6 +1354,7 @@ function M.start(app, env)
         if ok and feats.world_check.on then
             if leads() then send_objectives() else world_check(clock()) end
         end
+        if ok and not leads() then clear_check(clock()) end
     end
 
     -- Step 4 (read only): the methods steps 5 to 7 need, from REFramework's type database, once per start or switch-on.
@@ -1314,7 +1401,7 @@ function M.start(app, env)
             return "if a recorded step does not move your world, records the leader's active objectives and then its "
                 .. "objective states, forward only"
         elseif name == "join_pause" then
-            return "reads no Link Party list while the game joins Environment Link or a session, and 5 s after"
+            return "leaves the Link Party list alone while this PC joins Environment Link or a session, and 5 s after"
         end
         if leads() then return "leads: sends this PC's story steps to the friends, records none" end
         return "acts by itself at safe moments through the game's own story routines, forward only"
@@ -1341,13 +1428,18 @@ function M.start(app, env)
             end
             if on then ensure_hooks(name) end
         end
-        -- While the game joins Environment Link the acts touch no member object (P.join_wait, also in main.lua).
-        local joining = join_since ~= nil
-        if active("auto_accept") then if not joining then tick5(now) end else pending, accepting = nil, nil end
-        if active("relink") then if not joining then tick6(now) end else awaiting, linking = nil, nil end
-        if active("relink_later") then if not joining then tick6b(now) end else lost, linked = nil, {} end
-        follow_tick()
     end)
+    -- Every step on its own task: the scheduler switches a task off after 5 faults, and a fault in step 6 or 7 must
+    -- never take the hunt (step 5) with it. All wait while the game joins (P.join_wait, also in main.lua).
+    local function step(name, tick, off)
+        app.sched:every("step " .. name, 1.0, function(now)
+            if not active(name) then off() elseif not join then tick(now) end
+        end)
+    end
+    step("auto_accept", tick5, function() pending, accepting = nil, nil end)
+    step("relink", tick6, function() awaiting, linking = nil, nil end)
+    step("relink_later", tick6b, function() lost, linked = nil, {} end)
+    step("follow_story", follow_tick, follow_tick)
 
     function P.set_lead(on)
         cfg:set("follow_lead", on)

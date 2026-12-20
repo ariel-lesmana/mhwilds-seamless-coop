@@ -46,6 +46,9 @@ local function boot(opts)
         list[4] = cid
         friends[3] = { id = CID_ID, name = "Cid" }
     end
+    if opts.fields_empty then
+        for _, m in ipairs(list) do m.fields_empty = true end
+    end
     local probe = { on = false, calls = {} }
     probe.api = {
         set_on = function(on) probe.on = on probe.calls[#probe.calls + 1] = on end,
@@ -258,7 +261,8 @@ t.test("parts: step 5 learns the call from one accept by hand, saves roles only,
     t.eq(calls[2].args[1], w.ann.hunter)
     t.eq(calls[2].args[2], nil, "no callback")
     w.frames(1.1)
-    t.ok(w.logged("auto_accept: the game did it: the invite for mission 13 is taken %(in a quest: yes%)"))
+    t.ok(w.logged("auto_accept: the game did it: the invite for mission 13 is taken %(in a quest: not yet%)"),
+        "the quest flag is from the last list reading, a second old at most")
     t.eq(w.count("auto_accept: learned"), 1, "the mod's own call is not learned again")
     no_personal_data(w)
 end)
@@ -418,7 +422,7 @@ t.test("parts: step 6 tells the friends, invites the party back as the public sc
     local line = w.logged("relink: calling ")
     t.ok(line and line:find("NetworkRequestManager%.inviteLinkPartySync%(Guid = the empty Guid %(the whole Link Party%) "
         .. "%[as the public Aetherall/monster%-hunter%-wilds%-seamless%-coop script %(played in game 15 Nov 2026%) makes "
-        .. "this call%], stage = your current stage %[read from your game %(Net_UserInfo%.get_FieldId%)%], callback = "
+        .. "this call%], stage = your current stage %[read from your game %(Net_UserParam%.FieldId%)%], callback = "
         .. "none %(no callback%) %[as the public"), line)
     local c = w.game.called("inviteLinkPartySync")[1]
     t.eq(c.args[1], fakes.ZERO)
@@ -675,7 +679,7 @@ t.test("parts: a learned.json holding anything but roles is not used", function(
     t.ok(w.logged("learned%.json: the auto_accept entry is not a known call with roles only; not used"))
     t.ok(w.logged("learned%.json: the relink_accept entry is not a known call with roles only; not used"))
     t.eq(w.app.parts.learned.auto_accept, nil)
-    t.ok(w.logged("ready: all 61 game entries found, every feature on"))
+    t.ok(w.logged("ready: all 65 game entries found, every feature on"))
 end)
 
 t.test("parts: step 7 refuses until this launch's save backup was read back and found equal", function()
@@ -721,11 +725,11 @@ t.test("parts: a part whose game entries are missing is unavailable and says why
     local app = main.start({ re = re.api, sdk = g.sdk, imgui = fakes.imgui(), json = store.json, io = store.io,
         reframework = { is_key_down = function() return false end }, seamless_net = fakes.net(), clock = c.fn })
     for _ = 1, 30 do c.advance(0.05) re.run("frame") end
-    t.ok(app.parts.status.auto_accept:find("^unavailable: 5 of 7 game entries missing"), app.parts.status.auto_accept)
+    t.ok(app.parts.status.auto_accept:find("^unavailable: 5 of 6 game entries missing"), app.parts.status.auto_accept)
     t.ok(app.parts.status.relink:find("^unavailable"), app.parts.status.relink)
     local ready
     for _, l in ipairs(app.log:lines()) do
-        if l:find("NOT READY: 12 of 61 game entries missing, features off: auto_accept, join_guard, link_checks, relink", 1, true) then ready = l end
+        if l:find("NOT READY: 12 of 65 game entries missing, features off: auto_accept, join_guard, link_checks, relink", 1, true) then ready = l end
     end
     t.ok(ready, "the plain NOT READY line")
 end)
@@ -751,12 +755,12 @@ t.test("parts: no Link Party list is read while the game joins Environment Link 
     local w = boot({ config = cfg() })
     w.ann_says_hello()
     w.frames(1.1)
-    t.ok(w.logged("join_pause: on, reads no Link Party list while the game joins Environment Link"))
+    t.ok(w.logged("join_pause: on, leaves the Link Party list alone while this PC joins Environment Link"))
     local n = w.game.list_reads
     w.game.joining = true
     wait(w, 5)
     t.eq(w.game.list_reads, n, "no read while the game joins")
-    t.ok(w.logged("party: the game is joining Environment Link: no Link Party list read until it is done"))
+    t.ok(w.logged("party: the game is joining Environment Link: the Link Party list is left alone until it is done"))
     w.game.joining = false
     w.frames(3)
     t.eq(w.game.list_reads, n, "held a few seconds after the game finished joining")
@@ -768,14 +772,23 @@ t.test("parts: no Link Party list is read while the game joins Environment Link 
     w.game.sdk.fire("joinSession", { 0, {}, 2, 7, 0 })
     w.frames(10)
     t.eq(w.game.list_reads, n, "no read while a session join waits for its callback")
-    t.ok(w.logged("party: the game is joining a session %(joinSession%): no Link Party list read until it is done"))
-    t.eq(w.app.members[1].ui, nil, "the member objects of the last reading are let go")
+    t.ok(w.logged("party: the game is joining a session %(joinSession%): the Link Party list is left alone until it is done"))
     w.game.sdk.fire("joinSessionCallback", { 0, {}, 1, 0, 0 })
     w.frames(4)
     t.eq(w.game.list_reads, n)
     w.frames(2.1)
     t.ok(w.game.list_reads > n, "read again after the callback and the hold")
-    t.ok(w.app.members[1].ui ~= nil)
+    -- A join answered at once (0.3 s, between two of the mod's ticks) holds the reads just the same.
+    w.frames(1.1)
+    n = w.game.list_reads
+    w.game.sdk.fire("joinSession", { 0, {}, 2, 7, 0 })
+    w.frames(0.3)
+    w.game.sdk.fire("joinSessionCallback", { 0, {}, 1, 0, 0 })
+    w.frames(4.6)
+    t.eq(w.game.list_reads, n, "no read for 5 s after a join that was answered at once")
+    w.frames(1.5)
+    t.ok(w.game.list_reads > n, "read again")
+    t.eq(w.game.wrapped, 0, "no member was ever handed to Lua as a game object")
     -- A join whose callback never comes holds the reads 60 s at most.
     n = w.game.list_reads
     w.game.sdk.fire("joinSession", { 0, {}, 2, 7, 0 })
@@ -923,7 +936,7 @@ local function world_case(opts)
     local ctrl = w.game.activate(12, { 5 })
     w.game.world_follows = false
     w.game.states_work = opts.states_work ~= false
-    w.from_ann("OBJECTIVES", { m = 12, en = json.array({ 6 }) })
+    w.from_ann("OBJECTIVES", { m = 12, en = json.array({ 6 }), cl = json.array({ 5 }) })
     w.from_ann("STORY_STEP", { q = 1, k = "objective", a = json.array({ 12, 5, 1 }), ps = 250 })
     w.frames(1.2)
     t.ok(w.logged("follow: the game did it: recorded; your story point 250 before, 250 after"))
@@ -974,7 +987,7 @@ t.test("parts: step 7 with a person behind or ahead writes nothing, step 7b incl
     w.ann_says_hello(260)
     w.frames(1.1)
     local ctrl = w.game.activate(12, { 5 })
-    w.from_ann("OBJECTIVES", { m = 12, en = json.array({ 6 }) })
+    w.from_ann("OBJECTIVES", { m = 12, en = json.array({ 6 }), cl = json.array({ 5 }) })
     w.from_ann("STORY_STEP", { q = 1, k = "objective", a = json.array({ 12, 5, 1 }), ps = 260 })
     wait(w, 40, 260)
     t.ok(w.logged("step 1 from peer %.%.%.0001 %(objective %(12, 5, 1%) at story 260%): refused: your story is behind"))
@@ -1009,4 +1022,178 @@ t.test("parts: step 7's leader sends its active objectives whenever they change"
     ctrl.enabled = { 5 }
     w.frames(1.1)
     t.same(w.sent("OBJECTIVES")[2].d.en, { 5 })
+end)
+
+
+-- Build 8 ------------------------------------------------------------------------------------------------------------
+local function objective(w, q, o, story)
+    w.from_ann("STORY_STEP", { q = q, k = "objective", a = json.array({ 12, o, 1 }), ps = story or 250 })
+end
+local function objectives(w, en, cl)
+    w.from_ann("OBJECTIVES", { m = 12, en = json.array(en), cl = json.array(cl) })
+end
+local function following(w)
+    t.no(w.logged("following is off for this session"))
+    t.ok(w.app.parts.status.follow_story:find("^ready, acts at safe moments"), w.app.parts.status.follow_story)
+end
+
+t.test("parts: step 7, friends right after the leader: the leader's first step came before this mission ran here; "
+    .. "following goes on and the older objective is cleared too", function()
+    local w = boot({ config = cfg() })
+    w.ann_says_hello()
+    w.frames(1.1)
+    objective(w, 1, 1) -- the leader cleared objective 1; mission 12 does not run here yet
+    objectives(w, { 2 }, { 1 })
+    w.frames(1.2)
+    t.ok(w.logged("follow: step objective %(12, 1, 1%) from peer %.%.%.0001 not recorded: your game has no active mission 12"))
+    local ctrl = w.game.activate(12, { 1, 2 })
+    objective(w, 2, 2)
+    objectives(w, { 3 }, { 1, 2 })
+    w.frames(1.2)
+    t.same(ctrl.enabled, { 1, 3 })
+    wait(w, 32)
+    t.ok(w.logged("follow: world check: your world has what the leader has active %(3%); older objectives %(1%) are still "
+        .. "open here and cleared at the leader's: clearing them too %(step 7b%)"))
+    t.ok(w.logged("follow_states: calling MissionController%.setObjectiveState%(objective = 1, state = CLEAR %(3%)%) %[the "
+        .. "leader's own list of cleared objectives"))
+    wait(w, 8)
+    t.ok(w.logged("follow: world check: your world follows the leader's: active objectives %(3%) match"))
+    t.same(ctrl.enabled, { 3 })
+    following(w)
+    objective(w, 3, 3)
+    w.frames(1.2)
+    t.same(ctrl.steps[#ctrl.steps], { 12, 3, true }, "the next step is recorded")
+    no_personal_data(w)
+end)
+
+t.test("parts: step 7, a late joiner whose older objective does not clear: one try, following goes on", function()
+    local w = boot({ config = cfg() })
+    local ctrl = w.game.activate(12, { 1 })
+    w.frames(5)
+    w.ann_says_hello() -- joins when the leader is at objective 4
+    w.frames(1.1)
+    w.game.states_work = false
+    objective(w, 9, 4)
+    objectives(w, { 5 }, { 1, 2, 3, 4 })
+    wait(w, 70)
+    t.same(ctrl.enabled, { 1, 5 })
+    t.ok(w.logged("active objectives %(5%) are there %(step 7: objective clears alone%); open only here: %(1%), yours to finish"))
+    following(w)
+    objective(w, 10, 5)
+    objectives(w, { 6 }, { 1, 2, 3, 4, 5 })
+    wait(w, 70)
+    t.eq(w.count("setObjectiveState%(objective = 1, state = CLEAR"), 1, "one try each, no retry at the next step")
+    t.same(ctrl.enabled, { 1, 6 })
+    following(w)
+end)
+
+t.test("parts: step 7, a friend one objective ahead in the same mission never stops following", function()
+    local w = boot({ config = cfg() })
+    w.ann_says_hello()
+    w.frames(1.1)
+    local ctrl = w.game.activate(12, { 5 })
+    objective(w, 1, 5)
+    objectives(w, { 6 }, { 5 })
+    w.frames(1.2)
+    ctrl.enabled, ctrl.cleared = { 7 }, { 5, 6 } -- this player finished objective 6 before the leader
+    wait(w, 70)
+    t.ok(w.logged("active objectives %(6%) are there .*; open only here: %(7%), yours to finish"))
+    t.no(w.logged("follow_states: calling"))
+    following(w)
+end)
+
+t.test("parts: step 7's leader sends its objective lists again when a friend joins later", function()
+    local w = boot({ config = cfg({ follow_lead = true }) })
+    local ctrl = w.game.activate(12, { 4 })
+    ctrl.cleared = { 3 }
+    w.ann_says_hello()
+    w.frames(1.1)
+    w.game.sdk.fire("setClearObjective", { 0, ctrl, 12, 3, 1 })
+    w.frames(1.2)
+    t.eq(#w.sent("OBJECTIVES"), 1)
+    t.same(w.sent("OBJECTIVES")[1].d.cl, { 3 })
+    w.from_ann("BYE", { reason = "shutdown" })
+    w.frames(0.3)
+    w.ann_says_hello()
+    w.frames(1.1)
+    t.eq(#w.sent("OBJECTIVES"), 2, "Ann is back: she gets the lists as they are now")
+end)
+
+t.test("parts: step 7 says whether a mission clear moved the story, and what to do when it did not", function()
+    local w = boot({ config = cfg() })
+    w.ann_says_hello()
+    w.frames(1.1)
+    w.game.activate(12, { 5 })
+    w.from_ann("STORY_STEP", { q = 1, k = "mission_clear", a = json.array({ 12 }), ps = 250 })
+    w.frames(1.2)
+    t.ok(w.logged("follow: mission clear called; your story point 250 before, 250 right after"))
+    t.no(w.logged("follow: the game did it"), "a call alone is not said to have worked")
+    wait(w, 32, 300)
+    t.ok(w.logged("follow: the mission clear did not move your story as far as the leader's %(yours 250, theirs 300%): "
+        .. "finish this mission yourself"))
+    t.ok(w.app.parts.status.follow_story:find("^behind: the mission clear did not move your story"), w.app.parts.status.follow_story)
+    w.draw()
+    t.ok(w.imgui.has_text("finish this mission yourself"))
+    objective(w, 2, 1, 300)
+    w.frames(1.2)
+    t.ok(w.logged("step 2 from peer .* refused: your story is behind"))
+    w.game.progress = 300 -- finished by hand
+    wait(w, 3, 300)
+    t.ok(w.logged("follow: your story point is 300, the leader's 300: the leader's steps are followed again"))
+    following(w)
+
+    local w2 = boot({ config = cfg() })
+    w2.ann_says_hello()
+    w2.frames(1.1)
+    w2.game.activate(12, { 5 })
+    w2.from_ann("STORY_STEP", { q = 1, k = "mission_clear", a = json.array({ 12 }), ps = 250 })
+    w2.frames(1.2)
+    w2.game.progress = 300
+    wait(w2, 4, 300)
+    t.ok(w2.logged("follow: the game did it: the mission clear moved your story point from 250 to 300, the same as the leader's"))
+    following(w2)
+end)
+
+t.test("parts: the hunt (step 5) works alone: step 7 stopped, step 6 refused, their tasks switched off after faults", function()
+    local w = boot({ config = cfg({ part_relink = false, part_relink_later = true }), learned = { auto_accept = ACCEPT_QUEST } })
+    linked(w, true)
+    w.ann_says_hello()
+    w.frames(1.1)
+    w.game.refuse.menu = "error"
+    linked(w, false)
+    w.game.sdk.fire(fakes.LEAVE_SYNC, LEAVE_STORY)
+    w.frames(2.2)
+    t.ok(w.logged("relink_later: stopped for this session"))
+    w.app.parts.follow.check_progress = function() error("a fault in step 7") end
+    wait(w, 12)
+    t.ok(w.logged("task step follow_story disabled after repeated faults"))
+    invite(w, ANN_HUNTER, 12)
+    wait(w, 2)
+    t.eq(#w.game.called("acceptInviteLinkPartyQuest"), 1)
+    t.ok(w.logged("auto_accept: the game did it: the invite for mission 12 is taken"))
+
+    local w2 = boot({ config = cfg({ part_relink = false, part_follow_story = false }), learned = { auto_accept = ACCEPT_QUEST } })
+    w2.ann_says_hello()
+    w2.frames(1.1)
+    invite(w2, ANN_HUNTER, 12)
+    t.eq(#w2.game.called("acceptInviteLinkPartyQuest"), 1, "steps 6 and 7 off")
+end)
+
+t.test("parts: step 5 with empty ID fields: after 10 s the game's getters are asked, and the hunt still works", function()
+    local w = boot({ config = cfg(), learned = { auto_accept = ACCEPT_QUEST } })
+    t.ok(w.logged("party: your own hunter ID is there, read from the game's field %(Net_UserParam%.HunterId%)"))
+    no_personal_data(w)
+    package.loaded["seamless_coop.main"] = nil
+    local w2 = boot({ config = cfg(), learned = { auto_accept = ACCEPT_QUEST }, fields_empty = true })
+    t.eq(w2.app.self_hunter, nil)
+    t.eq(w2.game.wrapped, 0)
+    w2.frames(10)
+    t.ok(w2.logged("party: your own hunter ID is there, read from the game's getter %(get_HunterId%): its field was empty"))
+    t.eq(w2.app.self_hunter, MY_HUNTER)
+    w2.frames(5)
+    w2.ann_says_hello()
+    w2.frames(1.1)
+    invite(w2, ANN_HUNTER, 12)
+    t.eq(#w2.game.called("acceptInviteLinkPartyQuest"), 1)
+    no_personal_data(w2)
 end)

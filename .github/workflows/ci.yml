@@ -94,11 +94,14 @@ jobs:
           - Step 6 is the game's own Link Party invite, sent once the game allows a link again; friends press Y on
             the game's notice. "Step 6, old way" (invite and accept calls with no callback, which froze or crashed
             another public mod) stays off.
-          - "Step 4: research probe" stays off on a run with friends: it reads the Link Party list every second, also
-            while the game joins.
-          - Joins: another public mod saw the game crash during or right after a join while a mod read the Link Party
-            list. This build reads no such list during a join and 5 s after; that lowers the risk, it does not remove
-            it. If the game freezes: end it in Task Manager, start it again, and send the zip from `collect-logs.ps1`.
+          - "Step 4: research probe" stays off on a run with friends: it still handles the Link Party list as game
+            objects every second, also while the game joins.
+          - Joins: another public mod saw the game crash during or right after a join, on the joining and on the
+            hosting PC, while a mod handled the Link Party list as game objects; with the list read as plain memory
+            it saw none in 8 joins. This build reads it as plain memory on every PC, and the PC that joins leaves it
+            alone until 5 s after the join. That lowers the risk; no two PCs have shown that it removes it. If the
+            game freezes: end it in Task Manager, start it again, and send the zip from `collect-logs.ps1`.
+          - The hunt (step 5) works on its own: with steps 6 and 7 off, or after they stopped for the session.
           - Needs REFramework nightly-01476; `install-mod.ps1` downloads it from praydog/REFramework-nightly and checks
             its SHA-256. Made for Monster Hunter Wilds Ver.1.43 (Steam build 26623353).
           - Install: put the zip and the three scripts in one folder, quit the game, then in PowerShell

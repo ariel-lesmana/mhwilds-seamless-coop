@@ -141,13 +141,13 @@ function M.forward_state(state, o, st, enabled, cleared)
     return true
 end
 
--- Same objectives active, order ignored.
-function M.same_set(a, b)
-    if #(a or {}) ~= #(b or {}) then return false end
-    for _, v in ipairs(a) do
-        if not has(b, v) then return false end
+-- What list `a` has that list `b` has not.
+function M.missing(a, b)
+    local out = {}
+    for _, v in ipairs(a or {}) do
+        if not has(b, v) then out[#out + 1] = v end
     end
-    return true
+    return out
 end
 
 return M

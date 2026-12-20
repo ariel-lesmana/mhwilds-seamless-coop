@@ -13,6 +13,8 @@ M.TYPES = {
     { name = "app.cStoryFsmController" },
     { name = "app.Net_UserInfo" },
 }
+-- Types whose fields are listed too, though no method above names them: the Link Party list as game/party.lua reads it.
+M.FIELDS_OF = { "app.Net_UserInfoManager", "app.Net_UserInfoList", "app.Net_UserParam" }
 M.MAX_METHODS, M.MAX_ENUM, M.MAX_FIELDS = 400, 64, 64
 
 -- obj:name(...) with every fault (missing method, bad handle) turned into nil.
@@ -107,6 +109,10 @@ function M.read(sdk)
             for _, l in ipairs(shown) do out[#out + 1] = l end
             methods = methods + #shown
         end
+    end
+    for _, n in ipairs(M.FIELDS_OF) do
+        local okf, td = pcall(sdk.find_type_definition, n)
+        if okf and td then mentioned[n] = td end
     end
     local names = {}
     for n in pairs(mentioned) do names[#names + 1] = n end

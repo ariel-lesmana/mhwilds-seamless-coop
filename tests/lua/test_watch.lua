@@ -47,3 +47,16 @@ t.test("watch: a missing method handle is reported, not raised", function()
     t.no(ok)
     t.ok(why)
 end)
+
+t.test("watch: plain hands over addresses, never a game object (calls around a join)", function()
+    local g = fakes.game()
+    local made = 0
+    g.sdk.to_managed_object = function(p) made = made + 1 return p end
+    local m = g.sdk.find_type_definition("app.Net_Party"):get_method("addQuestInviteNotify")
+    local got, this
+    t.ok(watch.install(g.sdk, m, { "app.Net_UserInfo" }, function(v, o) got, this = v, o end, true))
+    g.sdk.fire("addQuestInviteNotify", { 0, {}, 0x10000040, 7 })
+    t.same(got, { 0x10000040, 7 })
+    t.eq(this, nil)
+    t.eq(made, 0)
+end)

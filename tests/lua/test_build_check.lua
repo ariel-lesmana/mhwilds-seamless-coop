@@ -96,7 +96,7 @@ t.test("build_check: the real registry is well formed", function()
         t.ok(e.id and not ids[e.id], "unique id " .. tostring(e.id))
         ids[e.id] = true
         t.ok(real.features[e.feature], "feature of " .. e.id)
-        t.ok(({ type = true, method = true, field = true, enum = true })[e.kind], "kind of " .. e.id)
+        t.ok(({ type = true, method = true, field = true, enum = true, offset = true })[e.kind], "kind of " .. e.id)
         -- A full signature, or a bare method name (resolved by name; parts.lua checks and logs its parameters).
         if e.kind == "method" then t.ok(e.sig:find("%(.*%)$") or e.sig:find("^[%w_]+$"), "signature of " .. e.id) end
     end
@@ -104,13 +104,13 @@ t.test("build_check: the real registry is well formed", function()
 end)
 
 -- The fake game names leaveLinkPartySync as build 26623353 does: only as Net_Party's explicit interface method.
-t.test("build_check: all 61 entries resolve on a game shaped like build 26623353, steps 5 to 7 and 6b included", function()
+t.test("build_check: all 65 entries resolve on a game shaped like build 26623353, steps 5 to 7 and 6b included", function()
     local fakes = require("fakes.reframework")
     local sdk_env = require("seamless_coop.game.sdk_env")
     local real = require("seamless_coop.compat.registry")
     local game = fakes.game()
     local r = build_check.resolve(real, sdk_env.new(game.sdk))
-    t.eq(#real.entries, 61)
+    t.eq(#real.entries, 65)
     t.eq(#r.failures, 0, r.failures[1] and r.failures[1].reason)
     t.ok(build_check.decide(real, r, "unverified").features.relink.on)
     t.ok(build_check.decide(real, r, "unverified").features.relink_later.on)

@@ -61,8 +61,10 @@ M.SCHEMAS = {
         a = list(int(-M.MAX_INT, M.MAX_INT), 8, true),
         ps = int(-1, 32767, true),
     },
-    -- Step 7: the objectives active in the sender's own game for mission m, whenever they change (world check).
-    OBJECTIVES = { m = int(-1, M.MAX_INT, true), en = list(int(-M.MAX_INT, M.MAX_INT), 32, true) },
+    -- Step 7: the objectives active (en) and cleared (cl) in the sender's own game for mission m, whenever they change
+    -- (world check).
+    OBJECTIVES = { m = int(-1, M.MAX_INT, true), en = list(int(-M.MAX_INT, M.MAX_INT), 32, true),
+                   cl = list(int(-M.MAX_INT, M.MAX_INT), 32, true) },
     -- Step 6: the sender's game just left Environment Link for a story event (features/parts.lua); st = its stage.
     RELINK = { st = int(-1, 1000, true) },
 }

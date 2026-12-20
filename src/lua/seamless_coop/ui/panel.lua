@@ -94,7 +94,7 @@ local function draw_parts(app, imgui)
         local status = P.status[name] or "-"
         local color = P.active(name) and GREEN or GREY
         if not P.available(name) or status:find("^cannot") or status:find("^stopped") then color = RED end
-        if status:find("^refused") then color = YELLOW end
+        if status:find("^refused") or status:find("^behind") then color = YELLOW end
         imgui.text_colored("    " .. status, color)
         if name == "follow_story" then
             local lchanged, lead = imgui.checkbox(parts_mod.LEAD_LABEL, app.cfg:get("follow_lead"))

@@ -128,7 +128,7 @@ function M.sdk(types, singletons)
             return { get_data = function(_, obj)
                 if obj == nil then return v end
                 return obj.fields[fname]
-            end }
+            end, get_offset_from_base = function() return v end }
         end
         return td
     end
@@ -213,8 +213,116 @@ M.ZERO = M.guid(0, 0, 0, { 0, 0, 0, 0, 0, 0, 0, 0 })
 -- Net_Party's leaveLinkPartySync as build 26623353 names it (the hook name tests fire).
 M.LEAVE_SYNC = "app.NetworkRequestManager.INet_LinkParty.leaveLinkPartySync"
 
+-- The game's memory around the Link Party list, as plain bytes at made-up addresses: what sdk.to_valuetype(address)
+-- reads. build() writes the list as it is now; address_of(member) is where a member's Net_UserInfo sits.
+M.OFF = { uim = 0x128, link = 0x30, session = 0x18, list = 0x20, param = 0x10, valid = 0x18, is_self = 0x19, index = 0x1C,
+          HunterId = 0x10, UserId = 0x20, OnlineId = 0x50, PlName = 0x58, MemberListProgressId = 0x70, FieldId = 0x74,
+          PlatformId = 0x75, IsPartySync = 0x76, IsQuest = 0x77 }
+local function memory(g)
+    local O, mem, guids, infos, words = M.OFF, {}, {}, {}, {}
+    local top = 0x10000000
+    local function alloc(n)
+        local a = top
+        top = top + (n + 0x1F) // 0x10 * 0x10
+        return a
+    end
+    local function put(a, n, v)
+        for i = 0, n - 1 do mem[a + i] = (v >> (8 * i)) & 0xFF end
+    end
+    local function word(s)
+        if s == nil then return 0 end
+        if not words[s] then
+            local a, n = alloc(0x200), 0
+            for _, c in utf8.codes(s) do -- UTF-16
+                if c > 0xFFFF then
+                    put(a + 0x14 + 2 * n, 2, 0xD800 + ((c - 0x10000) >> 10))
+                    n, c = n + 1, 0xDC00 + ((c - 0x10000) & 0x3FF)
+                end
+                put(a + 0x14 + 2 * n, 2, c)
+                n = n + 1
+            end
+            put(a + 0x10, 4, n)
+            words[s] = a
+        end
+        return words[s]
+    end
+    local function put_guid(a, g_)
+        local t = g_ and gtext(g_):gsub("-", "") or ("0"):rep(32)
+        local function x(i, n) return tonumber(t:sub(i, i + n - 1), 16) end
+        put(a, 4, x(1, 8)) put(a + 4, 2, x(9, 4)) put(a + 6, 2, x(13, 4))
+        for i = 0, 7 do put(a + 8 + i, 1, x(17 + 2 * i, 2)) end
+        guids[a] = g_
+    end
+    local self = { word = word }
+    function self.write(m)
+        local i = infos[m]
+        if not i then
+            i = { info = alloc(0x40), param = alloc(0x100) }
+            infos[m] = i
+        end
+        local p = i.param
+        put(i.info + O.param, 8, p)
+        put(i.info + O.valid, 1, m.valid and 1 or 0)
+        put(i.info + O.is_self, 1, m.self and 1 or 0)
+        put(i.info + O.index, 4, m.index or 0)
+        put_guid(p + O.HunterId, not m.fields_empty and m.hunter or nil)
+        put_guid(p + O.UserId, not m.fields_empty and m.user or nil)
+        put(p + O.OnlineId, 8, word(m.name))
+        put(p + O.PlName, 8, word(m.pl_name))
+        put(p + O.MemberListProgressId, 2, m.progress or 0)
+        put(p + O.FieldId, 1, m.stage or 0)
+        put(p + O.PlatformId, 1, m.platform or 0)
+        put(p + O.IsPartySync, 1, m.sync and 1 or 0)
+        put(p + O.IsQuest, 1, m.in_quest and 1 or 0)
+        return i.info
+    end
+    self.address_of = self.write
+    function self.member_at(a)
+        for m, i in pairs(infos) do
+            if i.info == a then return m end
+        end
+    end
+    local nm, uim, list, arr = alloc(0x200), alloc(0x80), alloc(0x40), alloc(0x20 + 8 * 16)
+    put(nm + O.uim, 8, uim)
+    put(uim + O.link, 8, list)
+    put(list + O.list, 8, arr)
+    function self.build()
+        put(list + O.session, 4, g.list_kind or g.link_value)
+        put(arr + 0x1C, 4, #g.members + 1) -- and one slot without a member
+        for i, m in ipairs(g.members) do put(arr + 0x20 + 8 * (i - 1), 8, self.write(m)) end
+        put(arr + 0x20 + 8 * #g.members, 8, 0)
+        return nm
+    end
+    function self.value(a, type_name)
+        if type_name == "System.Guid" and guids[a] then return guids[a] end
+        local v = {}
+        local function get(n)
+            return function(_, off)
+                local x = 0
+                for i = 0, n - 1 do
+                    local b = a + off + i
+                    if b < 0x10000000 or b >= top then error(string.format("read outside the game's memory: %x", b)) end
+                    x = x | (mem[b] or 0) << (8 * i)
+                end
+                return x
+            end
+        end
+        v.read_byte, v.read_short, v.read_dword, v.read_qword = get(1), get(2), get(4), get(8)
+        function v.get_field(_, name)
+            if name == "mData1" then return v:read_dword(0) end
+            if name == "mData2" then return v:read_short(4) end
+            if name == "mData3" then return v:read_short(6) end
+            return v:read_byte(8 + tonumber(name:match("_(%d)$")))
+        end
+        return v
+    end
+    return self
+end
+
 -- A fake game implementing every registry entry. members: list of
--- { valid, self, hunter (guid), user (guid), name, platform, index, progress, sync, stage, in_quest }.
+-- { valid, self, hunter (guid), user (guid), name, platform, index, progress, sync, stage, in_quest }; fields_empty =
+-- the ID fields are empty and only the getters know the IDs. The mod reads them from memory() only: g.wrapped counts
+-- every member handed over as a game object.
 -- Invites: g.quest_invites[guid text] = { mission, quest }, g.sync_invites[guid text] = { password, stage }, keyed by
 -- whichever ID the test chooses (the game's own choice is what the mod must find out). g.calls lists every act call.
 -- g.refuse = { quest = "error" | "ignore", sync = ..., invite = ..., menu = ... } makes the game refuse.
@@ -280,10 +388,13 @@ function M.game(opts)
     end }
     g.huds = { other_gui, hud }
     local gm = { name = "gm", fields = { _AllGUI = { get_elements = function() return g.huds end } } }
-    local list = { fields = {} }
-    list.fields._ListInfo = { get_elements = function() return g.members end }
-    local uim, mm = { name = "uim" }, { name = "mm" }
-    local nm = { name = "nm", fields = { _Party = party, _RequestManager = nrm } }
+    local mm = { name = "mm" }
+    local mem = memory(g)
+    g.memory, g.wrapped = mem, 0
+    local nm = { name = "nm", fields = { _Party = party, _RequestManager = nrm }, get_address = function()
+        g.list_reads = (g.list_reads or 0) + 1 -- only the member list reader asks for this address
+        return mem.build()
+    end }
     local GUID = M.ptype("System.Guid", "vt")
     local ACTION = M.ptype("System.Action`2<System.Boolean,app.NETWORK_ERROR_CODE>", "obj")
     local BOOL = M.ptype("System.Boolean", "prim")
@@ -295,32 +406,19 @@ function M.game(opts)
             ["getEnableMissionController(app.MissionIDList.ID)"] = function(_, mission) return g.controllers[mission] end,
             ["getCanPartySyncInfoInCurrentStage()"] = function() return g.can_sync end,
         } },
-        ["app.NetworkManager"] = { methods = { ["get_UserInfoManager()"] = function() return uim end },
-                                   fields = { _Party = true, _RequestManager = true } },
+        ["app.NetworkManager"] = { fields = { _Party = true, _RequestManager = true, _UserInfoManager = M.OFF.uim } },
         ["System.Guid"] = { fields = { Empty = M.ZERO } },
-        ["app.Net_UserInfoManager"] = { methods = {
-            ["getUserInfoList(app.net_session_manager.SESSION_TYPE)"] = function(_, st)
-                assert(st == g.link_value, "expected the LINK session type")
-                g.list_reads = (g.list_reads or 0) + 1
-                return list
-            end,
-        } },
+        ["app.Net_UserInfoManager"] = { fields = { _mlkInfo = M.OFF.link } },
         ["app.net_session_manager.SESSION_TYPE"] = { fields = { LINK = g.link_value } },
-        ["app.Net_UserInfoList"] = { fields = { _ListInfo = true } },
+        ["app.Net_UserInfoList"] = { fields = { _ListInfo = M.OFF.list, sessionType = M.OFF.session } },
         ["app.Net_UserInfo"] = { methods = {
-            ["get_IsValid()"] = getter("valid"),
-            ["get_IsSelf()"] = getter("self"),
             ["get_HunterId()"] = getter("hunter"),
-            ["get_OnlineId()"] = getter("name"),
-            ["get_PlatformId()"] = getter("platform"),
-            ["get_MemberIndex()"] = getter("index"),
-            ["get_MemberListProgressId()"] = getter("progress"),
-            ["get_IsPartySync()"] = getter("sync"),
-            ["get_PlName()"] = getter("pl_name"),
             ["get_UserId()"] = getter("user"),
-            ["get_FieldId()"] = function(o) return o.stage or 0 end,
-            ["get_IsQuest()"] = function(o) return o.in_quest == true end,
-        } },
+        }, fields = { param = M.OFF.param, ["<IsValid>k__BackingField"] = M.OFF.valid,
+                      ["<IsSelf>k__BackingField"] = M.OFF.is_self, ["<MemberIndex>k__BackingField"] = M.OFF.index } },
+        ["app.Net_UserParam"] = { fields = { HunterId = M.OFF.HunterId, UserId = M.OFF.UserId, OnlineId = M.OFF.OnlineId,
+            PlName = M.OFF.PlName, MemberListProgressId = M.OFF.MemberListProgressId, FieldId = M.OFF.FieldId,
+            PlatformId = M.OFF.PlatformId, IsPartySync = M.OFF.IsPartySync, IsQuest = M.OFF.IsQuest } },
         ["app.DialogueManager"] = { methods = { ["get_IsTalking()"] = function() return g.talking end } },
         ["app.DemoMediator"] = { methods = { ["isExistRequestPlaying()"] = function() return g.cutscene end } },
         ["app.Net_Party"] = { methods = {
@@ -432,6 +530,41 @@ function M.game(opts)
     g.singletons = { ["app.MissionManager"] = mm, ["app.NetworkManager"] = nm, ["app.DialogueManager"] = {},
                      ["app.DemoMediator"] = {}, ["app.GUIManager"] = gm }
     g.sdk = M.sdk(g.types, g.singletons)
+    local to_valuetype, to_object = g.sdk.to_valuetype, g.sdk.to_managed_object
+    function g.sdk.to_valuetype(p, type_name)
+        if type(p) == "number" then return mem.value(p, type_name) end
+        return to_valuetype(p)
+    end
+    function g.sdk.to_int64(p) -- a hook's pointer to a member is that member's address
+        if type(p) == "table" and p.valid ~= nil then return mem.address_of(p) end
+        return p
+    end
+    function g.sdk.to_managed_object(p)
+        local m = type(p) == "number" and mem.member_at(p) or (type(p) == "table" and p.valid ~= nil and p) or nil
+        if m then
+            g.wrapped = g.wrapped + 1
+            return m
+        end
+        return to_object(p)
+    end
+    -- A member made by a script (party.check): its setters write the fields above.
+    function g.sdk.create_instance(name)
+        local m = { valid = false }
+        local KEY = { HunterId = "hunter", UserId = "user", OnlineId = "name", PlName = "pl_name", IsSelf = "self",
+                      MemberIndex = "index", PlatformId = "platform", MemberListProgressId = "progress",
+                      IsPartySync = "sync", FieldId = "stage", IsQuest = "in_quest" }
+        function m.add_ref() return m end
+        function m.get_field() return {} end
+        function m.call(_, sig, v)
+            local key = assert(KEY[sig:match("^set_(%w+)%(")], sig)
+            if not (g.broken_setters and g.broken_setters[key]) then m[key] = type(v) == "table" and v.text or v end
+        end
+        function m.get_address() return mem.write(m) end
+        return m
+    end
+    function g.sdk.create_managed_string(s_)
+        return { text = s_, get_address = function() return mem.word(s_) end }
+    end
     return g
 end
 

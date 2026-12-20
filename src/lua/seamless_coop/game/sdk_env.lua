@@ -12,6 +12,10 @@ function M.new(sdk)
         find_field = function(td, name)
             return td:get_field(name)
         end,
+        field_offset = function(td, name)
+            local f = td:get_field(name)
+            return f and math.tointeger(f:get_offset_from_base()) or nil
+        end,
         enum_value = function(td, name)
             local f = td:get_field(name)
             if not f then return nil end

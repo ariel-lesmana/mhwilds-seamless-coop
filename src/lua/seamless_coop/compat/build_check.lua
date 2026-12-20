@@ -4,6 +4,7 @@
 --   env.find_method(type_handle, sig) -> handle|nil
 --   env.find_field(type_handle, name) -> handle|nil
 --   env.enum_value(type_handle, name) -> integer|nil
+--   env.field_offset(type_handle, name) -> integer|nil (bytes from the start of the object)
 local M = {}
 
 local function resolve_entry(env, e, type_cache)
@@ -23,6 +24,10 @@ local function resolve_entry(env, e, type_cache)
         local ok, f = pcall(env.find_field, td, e.name)
         if ok and f then return f end
         return nil, "field not found: " .. e.type .. "." .. e.name
+    elseif e.kind == "offset" then
+        local ok, v = pcall(env.field_offset, td, e.name)
+        if ok and math.type(v) == "integer" and v > 0 then return v end
+        return nil, "field not found: " .. e.type .. "." .. e.name
     elseif e.kind == "enum" then
         local ok, v = pcall(env.enum_value, td, e.name)
         if ok and math.type(v) == "integer" then return v end
@@ -33,9 +38,9 @@ end
 
 -- Returns a report:
 --   resolved[id] = handle/value, failures = { {id, feature, reason} },
---   features[name] = { total, failed }, core_ok = bool
+--   features[name] = { total, failed }, core_ok = bool, absent = { reason } (optional entries not found)
 function M.resolve(registry, env)
-    local report = { resolved = {}, failures = {}, features = {}, core_ok = true }
+    local report = { resolved = {}, failures = {}, features = {}, core_ok = true, absent = {} }
     for name in pairs(registry.features) do report.features[name] = { total = 0, failed = 0 } end
     local type_cache = {}
     for _, e in ipairs(registry.entries) do
@@ -44,10 +49,12 @@ function M.resolve(registry, env)
             stats = { total = 0, failed = 0 }
             report.features[e.feature] = stats
         end
-        stats.total = stats.total + 1
         local value, reason = resolve_entry(env, e, type_cache)
+        if value ~= nil or not e.optional then stats.total = stats.total + 1 end
         if value ~= nil then
             report.resolved[e.id] = value
+        elseif e.optional then
+            report.absent[#report.absent + 1] = reason
         else
             stats.failed = stats.failed + 1
             report.failures[#report.failures + 1] = { id = e.id, feature = e.feature, reason = reason }

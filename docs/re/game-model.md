@@ -91,7 +91,8 @@ until mission `001070` is cleared (→ 6). Then 8 = `001080` hunt accepted, 10 =
 
 ### 4.1 Member identity — R5 (✅ answered, 2026-10-21)
 
-- Members per session: `NetworkManager.get_UserInfoManager()` → `Net_UserInfoManager.getUserInfoList(SESSION_TYPE)` →
+- (Since 0.2.0-test8 the mod reads this list as plain memory, `game/party.lua`.) Members per session:
+  `NetworkManager.get_UserInfoManager()` → `Net_UserInfoManager.getUserInfoList(SESSION_TYPE)` →
   `Net_UserInfoList._ListInfo : Net_UserInfo[]` (also fields `_mlInfo` lobby, `_mlkInfo` link, `_mqInfo` quest,
   `_mmInfo` memories). Per member (`Net_UserInfo`): `get_IsValid`, `get_IsSelf`, `get_HunterId : Guid`, `get_UserId : Guid`,
   `get_ShortHunterId`, `get_PlName` (hunter name), `get_OnlineId : String`, `get_PlatformId : Byte` (the local Steam

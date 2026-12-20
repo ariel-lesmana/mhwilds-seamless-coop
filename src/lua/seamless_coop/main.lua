@@ -189,6 +189,7 @@ function M.start(env)
     app.report = build_check.resolve(registry, sdk_env.new(env.sdk))
     app.decision = build_check.decide(registry, app.report, app.build.status)
     for _, f in ipairs(app.report.failures) do logger:warn("registry: %s [%s]", f.reason, f.feature) end
+    for _, reason in ipairs(app.report.absent) do logger:info("registry: %s (optional: the log says \"?\" there)", reason) end
     logger:info("game build %s (%s), REFramework %s, seamless_net %s", tostring(steam_build or "?"), app.build.status,
         app.ref, app.plugin_version or "not loaded")
     -- The Diagnostics check as one plain line, for a start nobody watches (title-check.ps1 reads it).
@@ -196,7 +197,7 @@ function M.start(env)
     for _, name in ipairs(util.sorted_keys(app.decision.features)) do
         if not app.decision.features[name].on then off[#off + 1] = name end
     end
-    local total = #registry.entries
+    local total = #registry.entries - #app.report.absent
     if #app.report.failures == 0 and #off == 0 then
         logger:info("ready: all %d game entries found, every feature on", total)
     else
@@ -234,7 +235,7 @@ function M.start(env)
 
     local feats = app.decision.features
     app.story = feats.story.on and story_mod.new(env.sdk, app.report.resolved) or nil
-    app.party = feats.party.on and party_mod.new(env.sdk, app.report.resolved) or nil
+    app.party = feats.party.on and party_mod.new(env.sdk, app.report.resolved, logger) or nil
     app.story_point = function() return app.story and app.story.progress() or -1 end
 
     -- Transports: Steam (plugin) for real peers, loopback for test peers. 150 +/- 30 ms one way mimics two countries.
@@ -265,10 +266,9 @@ function M.start(env)
     if app.party then
         local last_sig, next_refresh = nil, 0
         sched:every("party", 1.0, function(now)
-            -- No Link Party list read while the mod is off, nor while the game joins Environment Link
-            -- (features/parts.lua P.join_wait: a public mod traced game crashes in joins to such reads).
+            -- The Link Party list is left alone while the mod is off and while this PC joins (parts.lua P.join_wait).
             if not cfg:get("enabled") or app.parts.join_wait(now) then return end
-            local members = app.party.members() or {}
+            local members = app.party.members(now) or {}
             app.members = members
             for _, m in ipairs(members) do
                 if m.self then app.self_hunter = m.hunter end
@@ -295,6 +295,10 @@ function M.start(env)
                 end
             end
         end)
+    end
+
+    if app.party and cfg:get("dev_member_check") then
+        sched:after("member_check", 3.0, function() logger:info("party: %s", app.party.check()) end)
     end
 
     sched:on_frame("link", function() app.link:tick() end)

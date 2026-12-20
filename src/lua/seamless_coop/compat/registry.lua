@@ -22,6 +22,8 @@ M.features = {
     follow_states = { label = "Step 7b: objective states" },
 }
 
+-- kind = "offset": where a field sits in its object, for plain memory reads. optional = true: a missing entry is named
+-- in the log and switches nothing off.
 -- Methods named without their parameter list resolve by name (first overload). Their parameter types are checked and
 -- logged when a part hooks them (features/parts.lua), so the log shows the real signature on today's game build.
 
@@ -36,27 +38,44 @@ M.entries = {
     { id = "MissionManager.getPartySyncProgressId", kind = "method", type = "app.MissionManager",
       sig = "getPartySyncProgressId()", feature = "story" },
 
-    -- party: Link Party member list (Net_UserInfoManager lists per session type; R5 notes in game-model.md)
-    { id = "NetworkManager.get_UserInfoManager", kind = "method", type = "app.NetworkManager",
-      sig = "get_UserInfoManager()", feature = "party" },
-    { id = "Net_UserInfoManager.getUserInfoList", kind = "method", type = "app.Net_UserInfoManager",
-      sig = "getUserInfoList(app.net_session_manager.SESSION_TYPE)", feature = "party" },
+    -- party: the Link Party member list, read as plain memory (game/party.lua): where each field sits, asked of the
+    -- game's type database by name. Net_UserInfo's fields: signatures.log on 26623353; NetworkManager, _mlkInfo and
+    -- Net_UserParam: ZachAR3/MH-Wilds-SC (MIT) reads the same ones (and game-model.md §4.1 for _mlkInfo).
     { id = "SESSION_TYPE.LINK", kind = "enum", type = "app.net_session_manager.SESSION_TYPE", name = "LINK",
       feature = "party" },
-    { id = "Net_UserInfoList._ListInfo", kind = "field", type = "app.Net_UserInfoList", name = "_ListInfo",
+    { id = "NetworkManager._UserInfoManager", kind = "offset", type = "app.NetworkManager", name = "_UserInfoManager",
       feature = "party" },
-    { id = "Net_UserInfo.get_IsValid", kind = "method", type = "app.Net_UserInfo", sig = "get_IsValid()", feature = "party" },
-    { id = "Net_UserInfo.get_IsSelf", kind = "method", type = "app.Net_UserInfo", sig = "get_IsSelf()", feature = "party" },
+    { id = "Net_UserInfoManager._mlkInfo", kind = "offset", type = "app.Net_UserInfoManager", name = "_mlkInfo",
+      feature = "party" },
+    { id = "Net_UserInfoList.sessionType", kind = "offset", type = "app.Net_UserInfoList", name = "sessionType",
+      feature = "party" },
+    { id = "Net_UserInfoList._ListInfo", kind = "offset", type = "app.Net_UserInfoList", name = "_ListInfo",
+      feature = "party" },
+    { id = "Net_UserInfo.param", kind = "offset", type = "app.Net_UserInfo", name = "param", feature = "party" },
+    { id = "Net_UserInfo.IsValid", kind = "offset", type = "app.Net_UserInfo", name = "<IsValid>k__BackingField",
+      feature = "party" },
+    { id = "Net_UserInfo.IsSelf", kind = "offset", type = "app.Net_UserInfo", name = "<IsSelf>k__BackingField",
+      feature = "party" },
+    { id = "Net_UserInfo.MemberIndex", kind = "offset", type = "app.Net_UserInfo", name = "<MemberIndex>k__BackingField",
+      feature = "party" },
+    { id = "Net_UserParam.HunterId", kind = "offset", type = "app.Net_UserParam", name = "HunterId", feature = "party" },
+    { id = "Net_UserParam.UserId", kind = "offset", type = "app.Net_UserParam", name = "UserId", feature = "party" },
+    { id = "Net_UserParam.OnlineId", kind = "offset", type = "app.Net_UserParam", name = "OnlineId", feature = "party" },
+    { id = "Net_UserParam.PlName", kind = "offset", type = "app.Net_UserParam", name = "PlName", feature = "party" },
+    { id = "Net_UserParam.PlatformId", kind = "offset", type = "app.Net_UserParam", name = "PlatformId",
+      feature = "party" },
+    { id = "Net_UserParam.MemberListProgressId", kind = "offset", type = "app.Net_UserParam",
+      name = "MemberListProgressId", feature = "party" },
+    { id = "Net_UserParam.IsPartySync", kind = "offset", type = "app.Net_UserParam", name = "IsPartySync",
+      feature = "party" },
+    -- for the log and the old step 6 only: without them the mod says "?" there
+    { id = "Net_UserParam.FieldId", kind = "offset", type = "app.Net_UserParam", name = "FieldId", feature = "party",
+      optional = true },
+    { id = "Net_UserParam.IsQuest", kind = "offset", type = "app.Net_UserParam", name = "IsQuest", feature = "party",
+      optional = true },
+    -- the second way to a member's IDs, asked only when the fields above stay empty
     { id = "Net_UserInfo.get_HunterId", kind = "method", type = "app.Net_UserInfo", sig = "get_HunterId()", feature = "party" },
-    { id = "Net_UserInfo.get_OnlineId", kind = "method", type = "app.Net_UserInfo", sig = "get_OnlineId()", feature = "party" },
-    { id = "Net_UserInfo.get_PlatformId", kind = "method", type = "app.Net_UserInfo", sig = "get_PlatformId()",
-      feature = "party" },
-    { id = "Net_UserInfo.get_MemberIndex", kind = "method", type = "app.Net_UserInfo", sig = "get_MemberIndex()",
-      feature = "party" },
-    { id = "Net_UserInfo.get_MemberListProgressId", kind = "method", type = "app.Net_UserInfo",
-      sig = "get_MemberListProgressId()", feature = "party" },
-    { id = "Net_UserInfo.get_IsPartySync", kind = "method", type = "app.Net_UserInfo", sig = "get_IsPartySync()",
-      feature = "party" },
+    { id = "Net_UserInfo.get_UserId", kind = "method", type = "app.Net_UserInfo", sig = "get_UserId()", feature = "party" },
 
     -- safe: not in a story conversation or cutscene (game-model.md §6; the probe reads the same getters)
     { id = "DialogueManager", kind = "type", type = "app.DialogueManager", feature = "safe" },
@@ -83,8 +102,6 @@ M.entries = {
       sig = "setClearObjective", feature = "follow_story" },
     { id = "MissionController.setMissionClear", kind = "method", type = "app.MissionController",
       sig = "setMissionClear", feature = "follow_story" },
-    { id = "Net_UserInfo.get_PlName", kind = "method", type = "app.Net_UserInfo", sig = "get_PlName()",
-      feature = "follow_story" }, -- hunter name, shown in the panel only when marking a test character
     -- step 7 acts: the follower's own controller of the leader's mission (game-model.md §7), and the leader's mission
     { id = "MissionManager.getEnableMissionController", kind = "method", type = "app.MissionManager",
       sig = "getEnableMissionController(app.MissionIDList.ID)", feature = "follow_story" },
@@ -96,11 +113,10 @@ M.entries = {
     { id = "NetworkManager._Party", kind = "field", type = "app.NetworkManager", name = "_Party", feature = "acts" },
     { id = "NetworkManager._RequestManager", kind = "field", type = "app.NetworkManager", name = "_RequestManager",
       feature = "acts" },
-    { id = "Net_UserInfo.get_UserId", kind = "method", type = "app.Net_UserInfo", sig = "get_UserId()", feature = "acts" },
     { id = "Guid.Empty", kind = "field", type = "System.Guid", name = "Empty", feature = "acts" },
 
     -- step 5 acts: is the invite there, under which ID (asked), the two accept calls a hand accept may use (learned),
-    -- the invite's quest data, and whether this PC is in a quest afterwards
+    -- the invite's quest data
     { id = "Net_Party.isRecvInviteQuest", kind = "method", type = "app.Net_Party", sig = "isRecvInviteQuest(System.Guid)",
       feature = "auto_accept" },
     { id = "NRM.acceptInviteLinkPartyQuest", kind = "method", type = "app.NetworkRequestManager",
@@ -111,8 +127,6 @@ M.entries = {
     { id = "Net_Party.getRecvInviteQuestIndex", kind = "method", type = "app.Net_Party",
       sig = "getRecvInviteQuestIndex(System.Guid)", feature = "auto_accept" },
     { id = "Net_Party.get_InvitedQuestList", kind = "method", type = "app.Net_Party", sig = "get_InvitedQuestList()",
-      feature = "auto_accept" },
-    { id = "Net_UserInfo.get_IsQuest", kind = "method", type = "app.Net_UserInfo", sig = "get_IsQuest()",
       feature = "auto_accept" },
 
     -- step 6 acts: the Environment Link invite (sent and received) and its accept
@@ -126,8 +140,6 @@ M.entries = {
     { id = "NRM.acceptInviteLinkPartySync", kind = "method", type = "app.NetworkRequestManager",
       sig = "acceptInviteLinkPartySync(System.Guid, System.Action`2<System.Boolean,app.NETWORK_ERROR_CODE>, "
           .. "System.String, System.Boolean)",
-      feature = "relink" },
-    { id = "Net_UserInfo.get_FieldId", kind = "method", type = "app.Net_UserInfo", sig = "get_FieldId()",
       feature = "relink" },
 
     -- build 6, step 6b: where the game itself allows Environment Link now. The game switches it per mission and stage
@@ -145,8 +157,7 @@ M.entries = {
     { id = "GUI020011", kind = "type", type = "app.GUI020011", feature = "relink_later" },
 
     -- build 6: the game's own flags that it is joining Environment Link (signatures.log; probe 0.1.4 read
-    -- "syncJoining" on 26623353). While one is set the mod reads no member list: ZachAR3/MH-Wilds-SC traced game
-    -- crashes in joins to a mod reading those lists (its docs/DETAILS.md, 22 Nov 2026).
+    -- "syncJoining" on 26623353). While one is set the mod leaves the member list alone (game/party.lua says why).
     { id = "Net_Party.get_IsJoiningSync", kind = "method", type = "app.Net_Party", sig = "get_IsJoiningSync()",
       feature = "join_guard" },
     { id = "Net_Party.get_IsJoiningSyncToLoad", kind = "method", type = "app.Net_Party", sig = "get_IsJoiningSyncToLoad()",

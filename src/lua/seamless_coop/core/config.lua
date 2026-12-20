@@ -22,6 +22,7 @@ M.DEFAULTS = {
     hotkey_vote_skip = "F10",
     dev_tools = false,
     dev_selftest = false,
+    dev_member_check = false, -- one check of the member reader at start on a made-up member (title-check.ps1)
     -- Test parts of the M2 test build (docs/testing/m2-test-build.md), each with its own switch in the panel.
     part_link = true,          -- step 3: modded Link Party members find and check each other
     part_probe = false,        -- step 4: watch-only research probe (seamless_coop_probe.lua) writes a trace
@@ -30,7 +31,7 @@ M.DEFAULTS = {
     part_relink = false,       -- step 6: invite and accept again when a story event drops Environment Link
     part_follow_story = false, -- step 7: follow the leader's story through the game's routines, forward only
     follow_lead = false,       -- step 7: this PC leads (sends its story steps, never records a friend's)
-    part_join_pause = true,    -- no Link Party list read while the game joins (a public mod saw crashes from it)
+    part_join_pause = true,    -- the Link Party list is left alone while this PC joins (a public mod saw crashes from it)
     part_relink_later = false, -- step 6b: the game's own invite at the next moment it allows a link, at every story drop
     part_follow_states = true, -- step 7b: if your world does not follow a step, also the leader's objective states
     test_characters = {},      -- hunter IDs marked in the panel as test characters (steps 5 to 7 act only on these)
@@ -56,6 +57,7 @@ local RULES = {
     hotkey_vote_skip = { type = "string", max = 24 },
     dev_tools = { type = "boolean" },
     dev_selftest = { type = "boolean" },
+    dev_member_check = { type = "boolean" },
     part_link = { type = "boolean" },
     part_probe = { type = "boolean" },
     part_signatures = { type = "boolean" },

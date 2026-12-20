@@ -1,10 +1,10 @@
 -- Version constants shared by the mod, the handshake and the build gate.
 local M = {}
 
-M.mod = "0.2.0-test7"
+M.mod = "0.2.0-test8"
 
 -- Side-channel protocol version. Bump on any incompatible message change.
-M.protocol = 3 -- 3: OBJECTIVES and the objective_state step (step 7 world check, 7b)
+M.protocol = 4 -- 4: OBJECTIVES carries the cleared objectives too (step 7 world check)
 
 -- Steam build IDs of Monster Hunter Wilds this mod version was verified on (ISteamApps::GetAppBuildId).
 -- 26623353 (Ver.1.43, Dec 2026) is added only after every registry entry resolved in game on it.
