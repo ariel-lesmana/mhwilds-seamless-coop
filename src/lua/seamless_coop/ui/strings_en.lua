@@ -27,7 +27,7 @@ return {
     you = "you",
     parts_header = "Test parts (M2 test build)",
     test_yes = "marked as a test character",
-    test_no = "NOT a test character: step 7 refuses to run here",
+    test_no = "NOT a test character: steps 5 to 7 do not act here",
     test_mark = "Mark this character as a test character (never your main one)",
     test_unmark = "Unmark this character",
     test_unknown = "This character: not known yet (join a Link Party)",

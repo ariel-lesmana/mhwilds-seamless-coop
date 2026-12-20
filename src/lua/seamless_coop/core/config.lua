@@ -26,10 +26,10 @@ M.DEFAULTS = {
     part_link = true,          -- step 3: modded Link Party members find and check each other
     part_probe = false,        -- step 4: watch-only research probe (seamless_coop_probe.lua) writes a trace
     part_signatures = true,    -- step 4: method signatures steps 5 to 7 need, read from the type database (read only)
-    part_auto_accept = false,  -- step 5: the leader's hunt invite (watch and decide; the accept call is locked)
-    part_relink = false,       -- step 6: Environment Link dropped by a story event (watch and decide; locked)
-    part_follow_story = false, -- step 7: follow the leader's story (watch and decide; recording is locked)
-    test_characters = {},      -- hunter IDs marked in the panel as test characters (step 7 refuses all others)
+    part_auto_accept = false,  -- step 5: accept the leader's hunt invite by itself (features/parts.lua, acts.lua)
+    part_relink = false,       -- step 6: invite and accept again when a story event drops Environment Link
+    part_follow_story = false, -- step 7: follow the leader's story through the game's routines, forward only
+    test_characters = {},      -- hunter IDs marked in the panel as test characters (steps 5 to 7 act only on these)
 }
 
 local RULES = {

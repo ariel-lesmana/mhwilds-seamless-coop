@@ -61,6 +61,8 @@ M.SCHEMAS = {
         a = list(int(-M.MAX_INT, M.MAX_INT), 8, true),
         ps = int(-1, 32767, true),
     },
+    -- Step 6: the sender's game just left Environment Link for a story event (features/parts.lua); st = its stage.
+    RELINK = { st = int(-1, 1000, true) },
 }
 
 -- Types every protocol version understands (used to report mismatches).

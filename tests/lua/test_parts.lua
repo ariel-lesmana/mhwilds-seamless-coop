@@ -10,7 +10,12 @@ local S = require("seamless_coop.ui.strings_en")
 
 local ANN_ID = "76561198000000001"
 local ANN_HUNTER = "0a1b2c3d-0001-0002-0304-05060708090a"
+local ANN_USER = "0000aaaa-0001-0002-0304-05060708090a"
 local MY_HUNTER = "00000001-0001-0001-0101-010101010101"
+local BOB_ID = "76561198000000002"
+local BOB_HUNTER = "0b0b0b0b-0001-0002-0304-05060708090a"
+local LEARNED = "seamless_coop/learned.json"
+local ACCEPT_QUEST = { method = "NRM.acceptInviteLinkPartyQuest", args = { "inviter.hunter", "none" }, on = "2026-12-21" }
 
 local function boot(opts)
     opts = opts or {}
@@ -18,19 +23,30 @@ local function boot(opts)
     local main = require("seamless_coop.main")
     local me = { valid = true, self = true, hunter = fakes.guid(1, 1, 1, { 1, 1, 1, 1, 1, 1, 1, 1 }), name = "Me",
                  pl_name = "Testy", platform = 5, index = 0, progress = 250 }
+    me.user, me.stage = fakes.guid(0x11, 1, 1, { 1, 1, 1, 1, 1, 1, 1, 1 }), 4
     local ann = { valid = true, self = false, hunter = fakes.guid(0x0a1b2c3d, 1, 2, { 3, 4, 5, 6, 7, 8, 9, 10 }),
+                  user = fakes.guid(0xaaaa, 1, 2, { 3, 4, 5, 6, 7, 8, 9, 10 }),
                   name = "Ann", pl_name = "AnnHunter", platform = 5, index = 1, progress = 250 }
+    local bob = { valid = true, self = false, hunter = fakes.guid(0x0b0b0b0b, 1, 2, { 3, 4, 5, 6, 7, 8, 9, 10 }),
+                  user = fakes.guid(0xbbbb, 1, 2, { 3, 4, 5, 6, 7, 8, 9, 10 }),
+                  name = "Bob", pl_name = "BobHunter", platform = 5, index = 2, progress = 250 }
+    local list, friends = { me, ann }, { { id = ANN_ID, name = "Ann" } }
+    if opts.bob then
+        list[3] = bob
+        friends[2] = { id = BOB_ID, name = "Bob" }
+    end
     local probe = { on = false, calls = {} }
     probe.api = {
         set_on = function(on) probe.on = on probe.calls[#probe.calls + 1] = on end,
         status = function() return { on = probe.on, lines = 3, hooks_ok = 300, hooks_failed = 0 } end,
     }
     local w = {
-        store = fakes.data_store(), game = fakes.game({ members = { me, ann } }), re = fakes.re(), imgui = fakes.imgui(),
-        c = t.clock(10), keys = {}, probe = probe, me = me, ann = ann, seq = 1,
-        net = fakes.net({ friends = { { id = ANN_ID, name = "Ann" } }, backup = opts.backup }),
+        store = fakes.data_store(), game = fakes.game({ members = list }), re = fakes.re(), imgui = fakes.imgui(),
+        c = t.clock(10), keys = {}, probe = probe, me = me, ann = ann, bob = bob, seq = 1,
+        net = fakes.net({ friends = friends, backup = opts.backup }),
     }
     if opts.config then w.store.files["seamless_coop/config.json"] = opts.config end
+    if opts.learned then w.store.files[LEARNED] = opts.learned end
     w.app = main.start({
         re = w.re.api, sdk = w.game.sdk, imgui = w.imgui, json = w.store.json, io = w.store.io,
         reframework = { is_key_down = function(_, vk) return w.keys[vk] == true end, get_tag = function() return "x" end },
@@ -46,14 +62,26 @@ local function boot(opts)
         w.imgui.calls = {}
         w.re.run("draw")
     end
-    function w.from_ann(mtype, d)
+    function w.from_ann(mtype, d, from)
         w.seq = w.seq + 1
-        w.net.inbox[#w.net.inbox + 1] = { from = ANN_ID, data = assert(protocol.encode(mtype, w.seq, 77, d)) }
+        w.net.inbox[#w.net.inbox + 1] = { from = from or ANN_ID, data = assert(protocol.encode(mtype, w.seq, 77, d)) }
     end
     function w.ann_says_hello(story)
         w.from_ann("HELLO", { mod = version.mod, proto = protocol.VERSION, build = 24705561, ref = "x",
                               hunter = ANN_HUNTER, story = story or 250, caps = json.array({ "party" }), t = 5 })
         w.frames(0.3)
+    end
+    function w.bob_says_hello()
+        w.from_ann("HELLO", { mod = version.mod, proto = protocol.VERSION, build = 24705561, ref = "x",
+                              hunter = BOB_HUNTER, story = 250, caps = json.array({ "party" }), t = 5 }, BOB_ID)
+        w.frames(0.3)
+    end
+    function w.count(pattern)
+        local n = 0
+        for _, line in ipairs(w.app.log:lines()) do
+            if line:find(pattern) then n = n + 1 end
+        end
+        return n
     end
     function w.toggle(name, on)
         w.imgui.toggle[parts.LABELS[name]] = on
@@ -80,7 +108,10 @@ end
 
 local function no_personal_data(w)
     for _, line in ipairs(w.app.log:lines()) do
-        for _, bad in ipairs({ "Ann", "Testy", ANN_ID, ANN_HUNTER, MY_HUNTER }) do t.no(line:find(bad, 1, true), line) end
+        for _, bad in ipairs({ "Ann", "Bob", "Testy", ANN_ID, ANN_HUNTER, ANN_USER, MY_HUNTER, BOB_ID, BOB_HUNTER,
+                               "pw-secret" }) do
+            t.no(line:find(bad, 1, true), line)
+        end
     end
 end
 
@@ -141,52 +172,289 @@ t.test("parts: step 4 switches the probe on and off and shows its trace status",
     t.ok(w.logged("probe: off"))
 end)
 
-t.test("parts: step 5 watches the leader's invite and says what it would do; it never accepts", function()
-    local w = boot()
+local READY = { part_auto_accept = true, part_relink = true, part_follow_story = true,
+                test_characters = { MY_HUNTER } }
+
+local function cfg(extra)
+    local c = {}
+    for k, v in pairs(READY) do c[k] = v end
+    for k, v in pairs(extra or {}) do c[k] = v end
+    return c
+end
+
+-- The fake game's own accept, as the player's click would make it (through the hook, not by the mod).
+local function by_hand(w, type_name, sig, ...)
+    local td = w.game.sdk.find_type_definition(type_name)
+    local obj = type_name == "app.Net_Party" and w.game.singletons["app.NetworkManager"].fields._Party
+        or w.game.singletons["app.NetworkManager"].fields._RequestManager
+    td:get_method(sig):call(obj, ...)
+end
+local NRM, PARTY = "app.NetworkRequestManager", "app.Net_Party"
+local ACCEPT_SIG = "acceptInviteLinkPartyQuest(System.Guid, System.Action`2<System.Boolean,app.NETWORK_ERROR_CODE>)"
+local CHECK_SIG = "checkAndAcceptSyncQuest(System.Boolean, app.cActiveQuestData)"
+local SYNC_SIG = "acceptInviteLinkPartySync(System.Guid, System.Action`2<System.Boolean,app.NETWORK_ERROR_CODE>, "
+    .. "System.String, System.Boolean)"
+
+local function invite(w, key, mission, from)
+    w.game.quest_invites[key] = { mission = mission }
+    w.game.sdk.fire("addQuestInviteNotify", { 0, {}, from or w.ann, mission })
+    w.frames(0.2)
+end
+
+t.test("parts: step 5 asks the game which ID the invite is under; with no accept call learned it calls nothing", function()
+    local w = boot({ config = cfg() })
     w.ann_says_hello()
-    t.eq(w.game.sdk.hooks.addQuestInviteNotify, nil, "nothing hooked while off")
-    w.toggle("auto_accept", true)
+    w.frames(1.1)
+    t.ok(w.logged("auto_accept: on, acts by itself once the accept call is learned: the first invite is accepted by hand"))
     t.ok(w.logged("auto_accept: watching addQuestInviteNotify%(app.Net_UserInfo, app.MissionIDList.ID%)"))
-    w.game.sdk.fire("addQuestInviteNotify", { 0, {}, w.ann, 12 })
-    w.frames(0.2)
-    local line = w.logged("auto_accept: invite from")
-    t.ok(line)
-    t.ok(line:find("invite from peer %.%.%.0001 for mission 12: would accept now; the act is locked, accept by hand"), line)
-    w.game.cutscene = true
-    w.game.sdk.fire("addQuestInviteNotify", { 0, {}, w.ann, 13 })
-    w.frames(0.2)
-    t.ok(w.logged("mission 13: would accept after the conversation or cutscene"))
-    w.game.cutscene = false
-    w.game.progress = 300
-    w.game.sdk.fire("addQuestInviteNotify", { 0, {}, w.ann, 14 })
-    w.frames(0.2)
-    t.ok(w.logged("mission 14: would not accept: not at the same story point %(yours 300, theirs 250%)"))
+    invite(w, ANN_HUNTER, 12)
+    local line = w.logged("auto_accept: invite from peer %.%.%.0001 for mission 12:")
+    t.ok(line and line:find("the invite is under the inviter's hunter ID %(the game's isRecvInviteQuest said yes for "
+        .. "the inviter's hunter ID, no for the inviter's user ID%)%. Missing: the accept call itself"), line)
+    t.eq(#w.game.calls, 0, "nothing called")
     no_personal_data(w)
 end)
 
-t.test("parts: step 6 tells a story-event drop from other drops and falls back to the hunt", function()
-    local w = boot()
+t.test("parts: step 5 learns the call from one accept by hand, saves roles only, then accepts the next invite itself", function()
+    local w = boot({ config = cfg() })
     w.ann_says_hello()
-    w.toggle("relink", true)
-    t.ok(w.logged("relink: watching app%.NetworkRequestManager%.INet_LinkParty%.leaveLinkPartySync%(System%.Boolean, "
-        .. "app%.Net_Party%.PARTY_SYNC_OPTION%)"))
+    w.frames(1.1)
+    invite(w, ANN_HUNTER, 12)
+    by_hand(w, NRM, ACCEPT_SIG, w.ann.hunter, nil)
+    w.frames(0.2)
+    t.ok(w.logged("auto_accept: learned from your accept by hand: NetworkRequestManager%.acceptInviteLinkPartyQuest%("
+        .. "Guid = the inviter's hunter ID, callback = none %(no callback%)%); from the next one on the mod makes this "
+        .. "call itself"))
+    local saved = w.store.files[LEARNED]
+    t.same(saved.auto_accept.args, { "inviter.hunter", "none" })
+    t.eq(saved.auto_accept.method, "NRM.acceptInviteLinkPartyQuest")
+    t.no(json.encode(saved):find(ANN_HUNTER, 1, true), "no ID saved")
+    w.me.in_quest = false
+
+    invite(w, ANN_HUNTER, 13)
+    local line = w.logged("auto_accept: calling ")
+    t.ok(line and line:find("NetworkRequestManager%.acceptInviteLinkPartyQuest%(Guid = the inviter's hunter ID %[asked: "
+        .. "the game's isRecvInviteQuest said yes for the inviter's hunter ID, no for the inviter's user ID%], callback = "
+        .. "none %(no callback%) %[learned from your accept by hand on "), line)
+    local calls = w.game.called("acceptInviteLinkPartyQuest")
+    t.eq(#calls, 2, "the hand accept and the mod's")
+    t.eq(calls[2].args[1], w.ann.hunter)
+    t.eq(calls[2].args[2], nil, "no callback")
+    w.frames(1.1)
+    t.ok(w.logged("auto_accept: the game did it: the invite for mission 13 is taken %(in a quest: yes%)"))
+    t.eq(w.count("auto_accept: learned"), 1, "the mod's own call is not learned again")
+    no_personal_data(w)
+end)
+
+t.test("parts: step 5 learned on an earlier day acts from the first invite; an invite under the other ID is not taken", function()
+    local w = boot({ config = cfg(), learned = { auto_accept = ACCEPT_QUEST } })
+    w.ann_says_hello()
+    w.frames(1.1)
+    t.ok(w.logged("auto_accept: on, acts by itself with the accept call learned on 2026%-12%-21"))
+    -- wrong answer: the game keeps this invite under the user ID, the learned call takes the hunter ID
+    invite(w, ANN_USER, 12)
+    t.ok(w.logged("mission 12: not accepted: missing: the inviter's hunter ID %(the invite is under the inviter's user "
+        .. "ID, the game's isRecvInviteQuest said no for the inviter's hunter ID, yes for the inviter's user ID%)"))
+    -- both IDs answer yes: nothing tells them apart
+    w.game.quest_invites[ANN_HUNTER] = { mission = 14 }
+    invite(w, ANN_USER, 14)
+    t.ok(w.logged("mission 14: not accepted: the game's isRecvInviteQuest said yes for the inviter's hunter ID, yes for "
+        .. "the inviter's user ID: two IDs at once"))
+    t.eq(#w.game.calls, 0)
+    -- the right one: under the hunter ID only
+    w.game.quest_invites = {}
+    invite(w, ANN_HUNTER, 15)
+    t.eq(#w.game.called("acceptInviteLinkPartyQuest"), 1)
+    no_personal_data(w)
+end)
+
+t.test("parts: step 5 with two friends' invites at once accepts the first and leaves the second to the player", function()
+    local w = boot({ bob = true, config = cfg(), learned = { auto_accept = ACCEPT_QUEST } })
+    w.ann_says_hello()
+    w.bob_says_hello()
+    w.frames(1.1)
+    w.game.refuse.quest = "ignore" -- the game is still answering the first accept
+    w.game.quest_invites[ANN_HUNTER] = { mission = 12 }
+    w.game.quest_invites[BOB_HUNTER] = { mission = 20 }
+    w.game.sdk.fire("addQuestInviteNotify", { 0, {}, w.ann, 12 })
+    w.game.sdk.fire("addQuestInviteNotify", { 0, {}, w.bob, 20 })
+    w.frames(0.2)
+    t.eq(#w.game.called("acceptInviteLinkPartyQuest"), 1)
+    t.ok(w.logged("invite from peer %.%.%.0002 for mission 20: another accept is still under way: accept this one by hand"))
+    no_personal_data(w)
+end)
+
+t.test("parts: step 5 stops for the session after one refused call and never retries", function()
+    local w = boot({ config = cfg(), learned = { auto_accept = ACCEPT_QUEST } })
+    w.ann_says_hello()
+    w.frames(1.1)
+    w.game.refuse.quest = "error"
+    invite(w, ANN_HUNTER, 12)
+    t.ok(w.logged("auto_accept: stopped for this session: the game raised an error: .*NullReferenceException"))
+    invite(w, ANN_HUNTER, 13)
+    t.ok(w.logged("mission 13: not accepting by itself %(stopped for this session: the game raised an error"))
+    t.eq(#w.game.called("acceptInviteLinkPartyQuest"), 1)
+    w.draw()
+    t.ok(w.imgui.has_text("Stopped for this session: the game raised an error"))
+
+    local w2 = boot({ config = cfg(), learned = { auto_accept = ACCEPT_QUEST } })
+    w2.ann_says_hello()
+    w2.frames(1.1)
+    w2.game.refuse.quest = "ignore"
+    invite(w2, ANN_HUNTER, 12)
+    w2.frames(31)
+    t.ok(w2.logged("auto_accept: stopped for this session: the game did not do it: the invite is still there after 30 s"))
+    t.eq(#w2.game.called("acceptInviteLinkPartyQuest"), 1, "no retry storm")
+end)
+
+t.test("parts: step 5 never accepts an invite the player answered or the leader cancelled while it waited", function()
+    local w = boot({ config = cfg(), learned = { auto_accept = ACCEPT_QUEST } })
+    w.ann_says_hello()
+    w.frames(1.1)
+    w.game.cutscene = true
+    invite(w, ANN_HUNTER, 12)
+    t.ok(w.logged("mission 12: waits for the end of the conversation or cutscene %(up to 60 s%)"))
+    w.game.quest_invites = {} -- declined by hand (or cancelled by the leader)
+    w.game.cutscene = false
+    w.frames(1.1)
+    t.ok(w.logged("mission 12: not accepted: .*the invite is gone %(cancelled or answered by hand%?%)"))
+    t.eq(#w.game.calls, 0)
+end)
+
+t.test("parts: step 5 cannot learn a hand accept that passes the game's own callback; checkAndAcceptSyncQuest it can", function()
+    local w = boot({ config = cfg() })
+    w.ann_says_hello()
+    w.frames(1.1)
+    local quest = { name = "the invite's quest data" }
+    w.game.quest_list.fields._Array = { get_elements = function() return { fakes.fobj({ _KeepQuestData = quest }) } end }
+    w.game.quest_invites[ANN_HUNTER] = { mission = 12, quest = quest, index = 0 }
+    w.game.refuse.quest = "ignore"
+    by_hand(w, NRM, ACCEPT_SIG, w.ann.hunter, { name = "a GUI callback" })
+    w.frames(0.2)
+    t.ok(w.logged("auto_accept: your accept by hand went through NetworkRequestManager%.acceptInviteLinkPartyQuest: "
+        .. "argument 2 is the game's own callback, which a script cannot make"))
+    by_hand(w, PARTY, CHECK_SIG, true, quest)
+    w.frames(0.2)
+    t.ok(w.logged("auto_accept: learned from your accept by hand: Net_Party%.checkAndAcceptSyncQuest%(Boolean = true, "
+        .. "quest data = the invite's own quest data%)"))
+    local quest2 = { name = "the next invite's quest data" }
+    w.game.quest_list.fields._Array = { get_elements = function() return { fakes.fobj({ _KeepQuestData = quest2 }) } end }
+    w.game.quest_invites[ANN_HUNTER] = { mission = 13, quest = quest2, index = 0 }
+    w.game.sdk.fire("addQuestInviteNotify", { 0, {}, w.ann, 13 })
+    w.frames(1.3)
+    local calls = w.game.called("checkAndAcceptSyncQuest")
+    t.eq(#calls, 2)
+    t.eq(calls[2].args[1], true)
+    t.eq(calls[2].args[2], quest2, "this invite's own quest data")
+    t.ok(w.logged("auto_accept: the game did it: the invite for mission 13 is taken"))
+end)
+
+t.test("parts: step 5 and 6 refuse an unmarked character and say why", function()
+    local w = boot({ config = { part_auto_accept = true, part_relink = true } })
+    w.ann_says_hello()
+    w.frames(1.1)
+    invite(w, ANN_HUNTER, 12)
+    t.ok(w.logged("mission 12: not accepting by itself %(not marked as a test character%): accept by hand"))
     w.game.sdk.fire(fakes.LEAVE_SYNC, { 0, {}, 1, 1 })
     w.frames(0.2)
-    t.ok(w.logged("relink: the game left Environment Link %(option 1%): would re%-link now; the act is locked, so the party regroups at the hunt %(M1%)"))
+    t.ok(w.logged("relink: the game left Environment Link %(option 1%): not re%-linking by itself %(not marked as a test "
+        .. "character%): the party regroups at the hunt %(step 5%)"))
     w.game.sdk.fire(fakes.LEAVE_SYNC, { 0, {}, 0, 0 })
     w.frames(0.2)
     t.ok(w.logged("option 0%): not a story event %(option 0%): nothing to do"))
-    w.toggle("relink", false)
-    w.game.sdk.fire(fakes.LEAVE_SYNC, { 0, {}, 1, 1 })
-    w.frames(0.2)
-    local n = 0
-    for _, l in ipairs(w.app.log:lines()) do
-        if l:find("relink: the game left") then n = n + 1 end
-    end
-    t.eq(n, 2, "switched off: nothing logged")
+    t.eq(#w.game.calls, 0)
 end)
 
-t.test("parts: step 7 refuses an unmarked character, then sends and receives steps in watch-only mode", function()
+t.test("parts: step 6 tells the friends, invites the party back as the public script does and sees a friend back", function()
+    local w = boot({ config = cfg() })
+    w.ann_says_hello()
+    w.frames(1.1)
+    t.ok(w.logged("relink: on, acts by itself: invite and accept as the public Aetherall"))
+    w.game.sdk.fire(fakes.LEAVE_SYNC, { 0, {}, 1, 1 })
+    w.frames(0.2)
+    t.ok(w.logged("relink: the game left Environment Link %(option 1%): told 1 friend%(s%); re%-linking in 3 s"))
+    local rl = w.sent("RELINK")
+    t.eq(#rl, 1)
+    t.eq(rl[1].d.st, 4, "your stage")
+    w.frames(3.2)
+    local line = w.logged("relink: calling ")
+    t.ok(line and line:find("NetworkRequestManager%.inviteLinkPartySync%(Guid = the empty Guid %(the whole Link Party%) "
+        .. "%[as the public Aetherall/monster%-hunter%-wilds%-seamless%-coop script %(played in game 15 Nov 2026%) makes "
+        .. "this call%], stage = your current stage %[read from your game %(Net_UserInfo%.get_FieldId%)%], callback = "
+        .. "none %(no callback%) %[as the public"), line)
+    local c = w.game.called("inviteLinkPartySync")[1]
+    t.eq(c.args[1], fakes.ZERO)
+    t.eq(c.args[2], 4)
+    t.eq(c.args[3], nil)
+    w.frames(1.1)
+    t.ok(w.logged("relink: the game did it: 1 friend%(s%) back in Environment Link"))
+    no_personal_data(w)
+end)
+
+t.test("parts: step 6 on a friend's drop waits for their invite, asks its ID and accepts it with the invite's password", function()
+    local w = boot({ config = cfg() })
+    w.ann_says_hello()
+    w.frames(1.1)
+    w.from_ann("RELINK", { st = 4 })
+    w.frames(0.2)
+    t.ok(w.logged("relink: friend %.%.%.0001 left Environment Link for a story event: accepting their Environment "
+        .. "Link invite when it comes %(up to 120 s%)"))
+    w.frames(5)
+    t.eq(#w.game.calls, 0, "no invite yet: nothing called")
+    w.game.sync_invites[ANN_HUNTER] = { password = "pw-secret", stage = 4 }
+    w.frames(1.1)
+    local line = w.logged("relink: calling ")
+    t.ok(line and line:find("NetworkRequestManager%.acceptInviteLinkPartySync%(Guid = the inviter's hunter ID %[asked: "
+        .. "the game's isRecvInviteSync said yes for the inviter's hunter ID, no for the inviter's user ID%], callback = "
+        .. "none %(no callback%) %[as the public .-%], String = the invite's own password field %[read from the game's "
+        .. "invite, as the public .-%], Boolean = false %[as the public"), line)
+    local c = w.game.called("acceptInviteLinkPartySync")[1]
+    t.eq(c.args[3], "pw-secret")
+    t.eq(c.args[4], false)
+    w.frames(1.1)
+    t.ok(w.logged("relink: the game did it: you are back in Environment Link"))
+    no_personal_data(w)
+end)
+
+t.test("parts: step 6 refused by the game stops for the session and falls back to the hunt (step 5)", function()
+    local w = boot({ config = cfg() })
+    w.ann_says_hello()
+    w.frames(1.1)
+    w.game.refuse.sync = "ignore"
+    w.from_ann("RELINK", { st = 4 })
+    w.game.sync_invites[ANN_HUNTER] = { password = "pw-secret", stage = 4 }
+    w.frames(32)
+    t.ok(w.logged("relink: stopped for this session: the game did not do it: not back in Environment Link after 30 s"))
+    t.ok(w.app.parts.status.relink:find("the party regroups at the hunt %(step 5%)"), w.app.parts.status.relink)
+    w.from_ann("RELINK", { st = 4 })
+    w.frames(2)
+    t.eq(#w.game.called("acceptInviteLinkPartySync"), 1, "never again this session")
+    local _, why = w.app.parts.act_gate("relink")
+    t.ok(why:find("^stopped for this session"), why)
+
+    local w2 = boot({ config = cfg() })
+    w2.ann_says_hello()
+    w2.frames(1.1)
+    w2.from_ann("RELINK", { st = 4 })
+    w2.frames(122)
+    t.ok(w2.logged("relink: no Environment Link invite from friend %.%.%.0001 within 120 s: the party regroups at the hunt"))
+end)
+
+t.test("parts: step 6 learns an Environment Link accept made by hand, roles only", function()
+    local w = boot({ config = cfg() })
+    w.ann_says_hello()
+    w.frames(1.1)
+    w.game.sync_invites[ANN_USER] = { password = "pw-secret", stage = 4 }
+    by_hand(w, NRM, SYNC_SIG, w.ann.user, nil, "pw-secret", true)
+    w.frames(0.2)
+    t.same(w.store.files[LEARNED].relink_accept.args, { "inviter.user", "none", "invite.password", "bool:true" })
+    t.no(json.encode(w.store.files[LEARNED]):find("pw-secret", 1, true))
+    t.ok(w.logged("relink: learned from your accept by hand: NetworkRequestManager%.acceptInviteLinkPartySync%(Guid = "
+        .. "the inviter's user ID, callback = none %(no callback%), String = the invite's own password field, Boolean = true%)"))
+    no_personal_data(w)
+end)
+
+t.test("parts: step 7 records the leader's step through the follower's own controller, and never echoes it", function()
     local w = boot()
     w.ann_says_hello()
     w.toggle("follow_story", true)
@@ -202,32 +470,51 @@ t.test("parts: step 7 refuses an unmarked character, then sends and receives ste
     w.draw()
     w.frames(1.1)
     t.same(w.store.files["seamless_coop/config.json"].test_characters, { MY_HUNTER })
-    t.ok(w.app.parts.status.follow_story:find("^ready, watch only"), w.app.parts.status.follow_story)
+    t.ok(w.app.parts.status.follow_story:find("^ready, acts at safe moments"), w.app.parts.status.follow_story)
 
-    w.game.sdk.fire("setClearObjective", { 0, {}, 12, 4, 1 })
+    local ctrl = w.game.activate(12)
+    w.game.sdk.fire("setClearObjective", { 0, ctrl, 12, 4, 1 })
     w.frames(0.2)
     t.ok(w.logged("follow: your game recorded objective %(12, 4, 1%) at story 250; step 1 sent to 1 friend%(s%)"))
-    local out = w.sent("STORY_STEP")
-    t.eq(#out, 1)
-    t.same(out[1].d.a, { 12, 4, 1 })
-    t.eq(out[1].d.ps, 250)
+    t.eq(#w.sent("STORY_STEP"), 1)
 
     w.game.talking = true
     w.from_ann("STORY_STEP", { q = 1, k = "objective", a = json.array({ 12, 5, 1 }), ps = 250 })
     w.from_ann("STORY_STEP", { q = 2, k = "objective", a = json.array({ 12, 4, 1 }), ps = 250 })
-    w.from_ann("STORY_STEP", { q = 2, k = "objective", a = json.array({ 12, 6, 1 }), ps = 250 })
+    w.from_ann("STORY_STEP", { q = 3, k = "objective", a = json.array({ 99, 1, 1 }), ps = 250 })
     w.frames(1.2)
     t.ok(w.logged("follow: step 1 from peer %.%.%.0001 %(objective %(12, 5, 1%) at story 250%): queued"))
     t.ok(w.logged("step 2 from peer %.%.%.0001 %(objective %(12, 4, 1%) at story 250%): already_done"))
-    t.no(w.logged("would record"), "waits while talking")
+    t.no(w.logged("follow: calling"), "waits while talking")
     w.game.talking = false
     w.frames(1.1)
-    t.ok(w.logged("follow: would record objective %(12, 5, 1%) from peer %.%.%.0001 now, at a safe moment; the act is locked"))
+    t.ok(w.logged("follow: calling MissionController%.setClearObjective%(mission = 12, objective = 5, Boolean = true%) "
+        .. "%[the leader's own game call, from peer %.%.%.0001%], on your controller of mission 12"))
+    t.same(ctrl.steps, { { 12, 5, true } })
+    t.ok(w.logged("follow: the game did it: recorded; your story point 250 before, 250 after"))
+    t.ok(w.logged("follow: step objective %(99, 1, 1%) from peer %.%.%.0001 not recorded: your game has no active "
+        .. "mission 99"))
+    t.eq(#w.sent("STORY_STEP"), 1, "the mod's own call is not sent on as a step")
 
-    w.from_ann("STORY_STEP", { q = 3, k = "mission_clear", a = json.array({}), ps = 200 })
+    w.game.sdk.fire("setMissionClear", { 0, ctrl })
+    w.frames(0.2)
+    local out = w.sent("STORY_STEP")
+    t.eq(out[2].d.k, "mission_clear")
+    t.same(out[2].d.a, { 12 }, "the leader's mission")
+
+    w.from_ann("STORY_STEP", { q = 4, k = "mission_clear", a = json.array({ 12 }), ps = 200 })
     w.frames(0.3)
-    t.ok(w.logged("step 3 from peer %.%.%.0001 %(mission_clear %(%) at story 200%): refused: your story is ahead"))
+    t.ok(w.logged("step 4 from peer %.%.%.0001 %(mission_clear %(12%) at story 200%): refused: your story is ahead"))
     no_personal_data(w)
+end)
+
+t.test("parts: a learned.json holding anything but roles is not used", function()
+    local w = boot({ config = cfg(), learned = { auto_accept = { method = "NRM.acceptInviteLinkPartyQuest",
+        args = { ANN_HUNTER, "none" } }, relink_accept = { method = "os.execute", args = {} } } })
+    t.ok(w.logged("learned%.json: the auto_accept entry is not a known call with roles only; not used"))
+    t.ok(w.logged("learned%.json: the relink_accept entry is not a known call with roles only; not used"))
+    t.eq(w.app.parts.learned.auto_accept, nil)
+    t.ok(w.logged("ready: all 43 game entries found, every feature on"))
 end)
 
 t.test("parts: step 7 refuses until this launch's save backup was read back and found equal", function()
@@ -273,6 +560,11 @@ t.test("parts: a part whose game entries are missing is unavailable and says why
     local app = main.start({ re = re.api, sdk = g.sdk, imgui = fakes.imgui(), json = store.json, io = store.io,
         reframework = { is_key_down = function() return false end }, seamless_net = fakes.net(), clock = c.fn })
     for _ = 1, 30 do c.advance(0.05) re.run("frame") end
-    t.ok(app.parts.status.auto_accept:find("^unavailable: 1 of 1 game entries missing"), app.parts.status.auto_accept)
+    t.ok(app.parts.status.auto_accept:find("^unavailable: 5 of 7 game entries missing"), app.parts.status.auto_accept)
     t.ok(app.parts.status.relink:find("^unavailable"), app.parts.status.relink)
+    local ready
+    for _, l in ipairs(app.log:lines()) do
+        if l:find("NOT READY: 8 of 43 game entries missing, features off: auto_accept, relink", 1, true) then ready = l end
+    end
+    t.ok(ready, "the plain NOT READY line")
 end)

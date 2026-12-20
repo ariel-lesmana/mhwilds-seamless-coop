@@ -10,11 +10,11 @@ Play Monster Hunter Wilds' **main story together from the first step of every st
 fight small monsters and watch story cutscenes as one party, instead of soloing to each quest's cutscene and regrouping
 through SOS.
 
-> **Status: test build 0.2.0-test4.** Not playable as co-op yet. The groundwork is done: the in-game panel, build
-> checks, save backups at launch (read back and compared), and a private Steam side channel through which modded party
-> members recognise each other. Steps 5 to 7 (join the leader's hunt, stay linked, follow the story) only watch and log
-> what they would do until a test log shows the game calls they need: see
-> [docs/testing/m2-test-build.md](docs/testing/m2-test-build.md). Inspired by
+> **Status: test build 0.2.0-test5.** Co-op is not shown to work yet: no two PCs have run these steps. The groundwork
+> is done: the in-game panel, build checks, save backups at launch (read back and compared), and a private Steam side
+> channel through which modded party members recognise each other. Steps 5 to 7 (join the leader's hunt, stay linked,
+> follow the story) act by themselves when switched on, only with each call's arguments established in the running
+> game, and only on test characters: see [docs/testing/m2-test-build.md](docs/testing/m2-test-build.md). Inspired by
 > [Elden Ring Seamless Co-op](https://www.nexusmods.com/eldenring/mods/510) and
 > [MHW Seamless Co-op](https://www.nexusmods.com/monsterhunterworld/mods/8805).
 
@@ -80,7 +80,7 @@ The first configure downloads the pinned REFramework plugin header and its Lua 5
 
 Any mod that changes online behaviour carries **account risk**. Capcom suspends accounts over modified quest data and
 "takes action based on play data and history". This mod is designed to never alter quest data or rewards and never
-writes save files. It uses only the game's own functions and works only between consenting modded party members.
+writes save files itself. It uses only the game's own functions and works only between consenting modded party members.
 *Follow the leader's story* records story progress on followers' saves through the game's own routines, for content
 they play together with the leader (or, when catching up, up to 3 assignments they skipped). That is the part most
 likely to draw attention, and it can be turned off. The risk cannot be ruled out.

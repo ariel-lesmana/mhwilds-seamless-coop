@@ -134,6 +134,7 @@ function M.diagnostics(app)
         peers = peers, link_stats = app.link and app.link.stats,
         tasks = app.sched:status(),
         parts = app.parts and app.parts.status,
+        learned = app.parts and app.parts.learned, -- roles and values only, never IDs
         log = app.log:lines(80),
     }
 end
@@ -145,7 +146,8 @@ function M.write_diagnostics(app)
 end
 
 function M.start(env)
-    local app = { env = env, fakes = {}, members = {}, pinned = {}, registry = registry }
+    local app = { env = env, fakes = {}, members = {}, pinned = {}, registry = registry,
+                  learned_store = json_store(env, DATA .. "learned.json") }
 
     local cfg = config.new(json_store(env, DATA .. "config.json"))
     if not json_store(env, DATA .. "config.json").load() then cfg:save() end
@@ -189,6 +191,18 @@ function M.start(env)
     for _, f in ipairs(app.report.failures) do logger:warn("registry: %s [%s]", f.reason, f.feature) end
     logger:info("game build %s (%s), REFramework %s, seamless_net %s", tostring(steam_build or "?"), app.build.status,
         app.ref, app.plugin_version or "not loaded")
+    -- The Diagnostics check as one plain line, for a start nobody watches (title-check.ps1 reads it).
+    local off = {}
+    for _, name in ipairs(util.sorted_keys(app.decision.features)) do
+        if not app.decision.features[name].on then off[#off + 1] = name end
+    end
+    local total = #registry.entries
+    if #app.report.failures == 0 and #off == 0 then
+        logger:info("ready: all %d game entries found, every feature on", total)
+    else
+        logger:warn("NOT READY: %d of %d game entries missing, features off: %s", #app.report.failures, total,
+            #off > 0 and table.concat(off, ", ") or "none")
+    end
 
     app.actions = {
         set_enabled = function(on) M.set_enabled(app, on) end,

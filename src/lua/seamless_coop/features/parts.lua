@@ -1,9 +1,12 @@
 -- The M2 test parts (docs/testing/m2-test-build.md): steps 3 to 7, each with its own switch (config part_<name>) and
--- its own log lines ("link:", "probe:", "signatures:", "auto_accept:", "relink:", "follow:"). Steps 5 to 7 watch what the game does
--- and log what the mod would do. Their acts stay locked (M.LOCKED) until a test log shows the game call each needs:
--- no game routine is called with arguments nobody has seen yet.
+-- its own log lines ("link:", "probe:", "signatures:", "auto_accept:", "relink:", "follow:"). Steps 5 to 7 act by
+-- themselves, only with every argument of the call established in the running game (features/acts.lua), only on a
+-- character marked as a test character, after this launch's save copy is confirmed, in a Link Party whose other
+-- members are all Steam friends running the mod. Each act writes what it calls and how each argument was found
+-- before it calls, then what the game did; one failed call stops that act for the session.
 local coop = require("seamless_coop.features.coop")
 local follow_story = require("seamless_coop.features.follow_story")
+local acts = require("seamless_coop.features.acts")
 local watch = require("seamless_coop.game.watch")
 local sdk_env = require("seamless_coop.game.sdk_env")
 local json = require("seamless_coop.core.json")
@@ -14,23 +17,48 @@ local M = {}
 
 M.ORDER = { "link", "probe", "signatures", "auto_accept", "relink", "follow_story" }
 M.SIGNATURES_FILE = "seamless_coop/logs/signatures.log"
+M.LEARNED_FILE = "seamless_coop/learned.json"
 
 M.LABELS = {
     link = "Step 3: find and check modded friends",
     probe = "Step 4: research probe (writes a trace)",
     signatures = "Step 4: list the game calls steps 5 to 7 need (read only, once per start)",
-    auto_accept = "Step 5: join the leader's hunt (watch only)",
-    relink = "Step 6: stay linked through the story (watch only)",
-    follow_story = "Step 7: follow the leader's story (watch only)",
+    auto_accept = "Step 5: join the leader's hunt by itself",
+    relink = "Step 6: stay linked through the story by itself",
+    follow_story = "Step 7: follow the leader's story by itself (test characters only)",
 }
 
--- What each locked act still needs, and the log that unlocks it.
-M.LOCKED = {
-    auto_accept = "the accept call: rung 4 log of a friend accepting the leader's hunt invite by hand",
-    relink = "the invite and accept calls: rung 4 log of Environment Link made by hand, from both PCs",
-    follow_story = "the recording calls: rung 4 log of setClearObjective and setMissionClear with their "
-        .. "arguments, then one step replayed on one test character (E5)",
+-- The calls a learned recipe may name, per act, with names for their arguments (log lines).
+M.CALLS = {
+    auto_accept = {
+        ["NRM.acceptInviteLinkPartyQuest"] = { label = "NetworkRequestManager.acceptInviteLinkPartyQuest",
+            names = { "Guid", "callback" }, on = "nrm" },
+        ["Net_Party.checkAndAcceptSyncQuest"] = { label = "Net_Party.checkAndAcceptSyncQuest",
+            names = { "Boolean", "quest data" }, on = "party" },
+    },
+    relink_invite = {
+        ["NRM.inviteLinkPartySync"] = { label = "NetworkRequestManager.inviteLinkPartySync",
+            names = { "Guid", "stage", "callback" }, on = "nrm" },
+    },
+    relink_accept = {
+        ["NRM.acceptInviteLinkPartySync"] = { label = "NetworkRequestManager.acceptInviteLinkPartySync",
+            names = { "Guid", "callback", "String", "Boolean" }, on = "nrm" },
+    },
 }
+
+-- Step 6 before any hand call was seen: the same calls as the public script (acts.SCRIPT) makes them. "@asked" is
+-- replaced by the ID the game says the invite is under.
+M.SCRIPT_RECIPES = {
+    relink_invite = { method = "NRM.inviteLinkPartySync", args = { "empty_guid", "self.stage", "none" } },
+    relink_accept = { method = "NRM.acceptInviteLinkPartySync",
+        args = { "@asked", "none", "invite.password", "bool:false" } },
+}
+
+M.WAIT_SAFE_S = 60      -- step 5: an invite waits this long for the end of a conversation or cutscene
+M.ACCEPT_CHECK_S = 30   -- step 5 and 6 accepts: time for the game to show the result
+M.INVITE_CHECK_S = 60   -- step 6 invite: time for a friend to come back into Environment Link
+M.RELINK_WAIT_S = 120   -- step 6 friend: how long the leader's new invite is awaited
+M.RELINK_DECIDE_S = 3   -- step 6: who invites when both PCs dropped (the lower hunter ID)
 
 local MAX_ARGS = 8
 
@@ -42,11 +70,49 @@ end
 
 local function args_text(a) return "(" .. table.concat(a or {}, ", ") .. ")" end
 
+local function today()
+    local ok, d = pcall(os.date, "%Y-%m-%d")
+    return ok and d or "?"
+end
+
+-- A learned.json entry is used only if it names a known call and only holds roles (never an ID, name or text).
+local function valid_recipe(act, r)
+    if type(r) ~= "table" or type(r.method) ~= "string" or type(r.args) ~= "table" then return false end
+    local call = M.CALLS[act] and M.CALLS[act][r.method]
+    if not call or #r.args ~= #call.names then return false end
+    for _, a in ipairs(r.args) do
+        if type(a) ~= "string" or not (acts.ROLE_TEXT[a] or a:match("^bool:%a+$") or a:match("^int:%-?%d+$")) then
+            return false
+        end
+    end
+    return true
+end
+
 function M.start(app, env)
     local cfg, log, bus, sdk = app.cfg, app.log, app.bus, env.sdk
     local resolved, feats = app.report.resolved, app.decision.features
-    local P = { status = {}, hooked = {}, follow = follow_story.new(), step_q = 0 }
+    local clock = env.clock
+    local P = { status = {}, hooked = {}, follow = follow_story.new(), step_q = 0, acting = false,
+                acts = { auto_accept = acts.act("auto_accept", log), relink = acts.act("relink", log),
+                         follow_story = acts.act("follow", log) } }
     app.parts = P
+
+    -- Learned recipes (roles and values only) survive restarts.
+    local store = app.learned_store
+    P.learned = {}
+    local loaded = store and store.load() or {}
+    for act in pairs(M.CALLS) do
+        if loaded[act] ~= nil then
+            if valid_recipe(act, loaded[act]) then
+                P.learned[act] = loaded[act]
+            else
+                log:warn("learned.json: the %s entry is not a known call with roles only; not used", act)
+            end
+        end
+    end
+    local function save_learned()
+        if store then store.save(P.learned) end
+    end
 
     local function available(name)
         if name == "link" or name == "signatures" then return true end
@@ -58,6 +124,61 @@ function M.start(app, env)
 
     local function members() return app.members or {} end
     local function party() return coop.party_check(members(), app.link.peers) end
+    local function self_member()
+        for _, m in ipairs(members()) do
+            if m.self then return m end
+        end
+        return nil
+    end
+    local function member_by_hunter(h)
+        for _, m in ipairs(members()) do
+            if h and m.hunter == h then return m end
+        end
+        return nil
+    end
+    local function who(hunter)
+        local p = coop.peer_by_hunter(app.link.peers, hunter)
+        return p and ("peer " .. p.log_id) or "a member without the mod"
+    end
+
+    -- Game access for the acts: a registry handle called on an object, nil when it cannot be done.
+    local function rcall(id, obj, ...)
+        local m = resolved[id]
+        if not m or obj == nil then return nil end
+        local ok, v = pcall(m.call, m, obj, ...)
+        if ok then return v end
+        return nil
+    end
+    local function nm_field(id)
+        local nm = sdk.get_managed_singleton("app.NetworkManager")
+        local f = resolved[id]
+        if not nm or not f then return nil end
+        local ok, v = pcall(f.get_data, f, nm)
+        return ok and v or nil
+    end
+    local function net_party() return nm_field("NetworkManager._Party") end
+    local function nrm() return nm_field("NetworkManager._RequestManager") end
+    local function field(obj, name)
+        if obj == nil then return nil end
+        local ok, v = pcall(obj.get_field, obj, name)
+        return ok and v or nil
+    end
+    -- A member's two IDs as the game's Guid values, by role.
+    local function ids_of(ui)
+        return { ["inviter.hunter"] = rcall("Net_UserInfo.get_HunterId", ui),
+                 ["inviter.user"] = rcall("Net_UserInfo.get_UserId", ui) }
+    end
+    local function id_texts(ids)
+        local out = {}
+        for role, g in pairs(ids) do out[role] = sdk_env.guid_to_string(g) end
+        return out
+    end
+    local function own_stage()
+        local me = self_member()
+        local v = me and math.tointeger(rcall("Net_UserInfo.get_FieldId", me.ui))
+        if v and v >= 0 then return v end
+        return nil
+    end
 
     -- Safe moment: not in a story conversation, no cutscene playing. nil when the game can't tell us.
     local function call0(id, singleton)
@@ -76,34 +197,117 @@ function M.start(app, env)
         return not talking and not playing
     end
 
+    -- Everything that must hold before step 5 or 6 calls the game (step 7 has its own gate in follow_story.lua).
+    local function act_gate(name)
+        if not feats.acts.on then return false, "acts unavailable: " .. tostring(feats.acts.reason) end
+        if P.acts[name].stopped then return false, "stopped for this session: " .. P.acts[name].stopped end
+        if not app.self_hunter then return false, "character not known yet (join a Link Party)" end
+        if not follow_story.is_test_character(cfg:get("test_characters"), app.self_hunter) then
+            return false, "not marked as a test character"
+        end
+        if not follow_story.backup_confirmed(app.net_status and app.net_status.backup) then
+            return false, "this launch's save backup is not confirmed on disk"
+        end
+        return party()
+    end
+    P.act_gate = act_gate
+
+    -- The invite's quest data (for checkAndAcceptSyncQuest): Net_Party's invite list at the index the game gives.
+    local function quest_data(g)
+        local np = net_party()
+        local i = math.tointeger(rcall("Net_Party.getRecvInviteQuestIndex", np, g))
+        local list = rcall("Net_Party.get_InvitedQuestList", np)
+        if not i or i < 0 or not list then return nil end
+        local items = sdk_env.array_items(field(list, "_Array"))
+        return field(items[i + 1], "_KeepQuestData")
+    end
+
+    -- What the mod knows when a call is made by hand, one context per other Link Party member: their IDs and, if
+    -- the game still lists their invite, its password, stage or quest data. Built inside the hook, before the game's
+    -- own code runs and takes the invite away.
+    local function contexts_for(act)
+        if act == "relink_invite" then return { { ints = { ["self.stage"] = own_stage() } } } end
+        local contexts = {}
+        local np = net_party()
+        for _, m in ipairs(members()) do
+            if not m.self then
+                local ids = ids_of(m.ui)
+                local ctx = { guids = id_texts(ids), strings = {}, objects = {}, ints = {} }
+                for _, role in ipairs({ "inviter.hunter", "inviter.user" }) do
+                    local g = ids[role]
+                    if act == "relink_accept" and rcall("Net_Party.isRecvInviteSync", np, g) == true then
+                        local info = rcall("Net_Party.getInviteSyncInfo", np, g)
+                        local pw = field(info, "_Password")
+                        if type(pw) ~= "string" and pw ~= nil then
+                            local okp, txt = pcall(function() return pw:call("ToString()") end)
+                            pw = okp and txt or nil
+                        end
+                        ctx.strings["invite.password"] = pw
+                        ctx.ints["invite.stage"] = math.tointeger(field(info, "_Stage"))
+                    elseif act == "auto_accept" and rcall("Net_Party.isRecvInviteQuest", np, g) == true then
+                        ctx.objects["invite.quest"] = quest_data(g)
+                    end
+                end
+                contexts[#contexts + 1] = ctx
+            end
+        end
+        return contexts
+    end
+
+    -- A call made by hand (not by the mod) arrives here from its hook, for learning.
+    local function hand(act, id)
+        local part = act == "auto_accept" and "auto_accept" or "relink"
+        return function(v, _, names)
+            if P.acting or not active(part) then return end
+            bus:post("hand_call", act, id, v, names, contexts_for(act))
+        end
+    end
+
     -- Hooks are installed the first time a part is switched on (a hook can't be removed: switched off, it ignores).
     local HOOKS = {
-        auto_accept = { { id = "Net_Party.addQuestInviteNotify", fn = function(v)
-            local get = resolved["Net_UserInfo.get_HunterId"]
-            local hunter = v[1] and get and sdk_env.guid_to_string(get:call(v[1]))
-            bus:post("quest_invite", { hunter = hunter, mission = v[2] })
-        end } },
-        relink = { { id = "Net_Party.leaveLinkPartySync", fn = function(v)
-            bus:post("sync_left", { option = v[2] })
-        end } },
+        auto_accept = {
+            { id = "Net_Party.addQuestInviteNotify", fn = function(v)
+                local hunter = v[1] and sdk_env.guid_to_string(rcall("Net_UserInfo.get_HunterId", v[1]))
+                bus:post("quest_invite", { hunter = hunter, mission = v[2], ui = v[1] or nil })
+            end },
+            { id = "NRM.acceptInviteLinkPartyQuest", fn = hand("auto_accept", "NRM.acceptInviteLinkPartyQuest") },
+            { id = "Net_Party.checkAndAcceptSyncQuest", fn = hand("auto_accept", "Net_Party.checkAndAcceptSyncQuest") },
+        },
+        relink = {
+            { id = "Net_Party.leaveLinkPartySync", fn = function(v)
+                if P.acting then return end
+                bus:post("sync_left", { option = v[2] })
+            end },
+            { id = "NRM.inviteLinkPartySync", fn = hand("relink_invite", "NRM.inviteLinkPartySync") },
+            { id = "NRM.acceptInviteLinkPartySync", fn = hand("relink_accept", "NRM.acceptInviteLinkPartySync") },
+        },
         follow_story = {
-            { id = "MissionController.setClearObjective", fn = function(v) bus:post("own_step", "objective", ints(v)) end },
-            { id = "MissionController.setMissionClear", fn = function(v) bus:post("own_step", "mission_clear", ints(v)) end },
+            { id = "MissionController.setClearObjective", fn = function(v)
+                bus:post("own_step", "objective", ints(v), P.acting)
+            end },
+            { id = "MissionController.setMissionClear", fn = function(_, this)
+                local mission = this and math.tointeger(rcall("MissionController.get_ParentMissionID", this))
+                bus:post("own_step", "mission_clear", ints({ mission }), P.acting)
+            end },
         },
     }
     local entry_params = {}
     for _, e in ipairs(app.registry.entries) do entry_params[e.id] = e.params end
 
+    local function tag_of(name) return name == "follow_story" and "follow" or name end
+
     local function ensure_hooks(name)
         if P.hooked[name] or not HOOKS[name] then return end
         P.hooked[name] = true
         for _, h in ipairs(HOOKS[name]) do
-            local ok, sig = watch.install(sdk, resolved[h.id], entry_params[h.id], h.fn)
-            if ok then
-                log:info("%s: watching %s", name == "follow_story" and "follow" or name, sig)
-            else
-                P.status[name] = "cannot watch the game: " .. tostring(sig)
-                log:error("%s: cannot watch %s: %s", name == "follow_story" and "follow" or name, h.id, tostring(sig))
+            if resolved[h.id] then
+                local ok, sig = watch.install(sdk, resolved[h.id], entry_params[h.id], h.fn)
+                if ok then
+                    log:info("%s: watching %s", tag_of(name), sig)
+                else
+                    P.status[name] = "cannot watch the game: " .. tostring(sig)
+                    log:error("%s: cannot watch %s: %s", tag_of(name), h.id, tostring(sig))
+                end
             end
         end
     end
@@ -151,43 +355,289 @@ function M.start(app, env)
             tostring(st.hooks_ok), tostring(st.hooks_failed)) or "off"
     end
 
-    -- Step 5
-    bus:on("quest_invite", function(inv)
-        if not active("auto_accept") then return end
-        local p = coop.peer_by_hunter(app.link.peers, inv.hunter)
-        local who = p and ("peer " .. p.log_id) or "a member without the mod"
+    -- Runs a recipe: supplies each role, writes the call line, calls. sources[role] says how a role was found.
+    -- Returns true, or false and why nothing was called / what failed.
+    local function run_recipe(act_name, call_set, recipe, get, sources)
+        local call = M.CALLS[call_set][recipe.method]
+        local args, missing = acts.supply(recipe.args, get)
+        if not args then return false, "missing: " .. missing end
+        local target = call.on == "nrm" and nrm() or net_party()
+        if target == nil then return false, "missing: the game's " .. (call.on == "nrm" and "request manager" or "Net_Party") end
+        local src = {}
+        for i, role in ipairs(recipe.args) do
+            src[i] = sources[role] or ((role == "none" or role:match("^%a+:")) and (recipe.from or "?") or "?")
+        end
+        local what = acts.describe(call.label, call.names, recipe.args, src)
+        P.acting = true
+        local ok, res = P.acts[act_name]:call(what, resolved[recipe.method], target, args, #recipe.args)
+        P.acting = false
+        return ok, res
+    end
+
+    -- Step 5 -----------------------------------------------------------------------------------------------------
+    local A5 = P.acts.auto_accept
+    local recent = {}   -- invites of the last 2 minutes (for learning from an accept by hand)
+    local pending       -- one invite waiting for a safe moment
+    local accepting     -- the accept the game is answering: { g, mission, who, until }
+    local function note5(text, inv)
+        P.status.auto_accept = string.format("last invite (mission %s): %s", tostring(inv.mission), text)
+        log:info("auto_accept: invite from %s for mission %s: %s", who(inv.hunter), tostring(inv.mission), text)
+    end
+
+    local function accept_now(inv)
+        local m = member_by_hunter(inv.hunter)
+        local ids = ids_of(m and m.ui or inv.ui)
+        local np = net_party()
+        local role, how, yes = acts.ask_one(ids, { "inviter.hunter", "inviter.user" }, function(g)
+            return rcall("Net_Party.isRecvInviteQuest", np, g)
+        end, "the game's isRecvInviteQuest")
+        if not role then
+            note5("not accepted: " .. how .. (yes == 0 and "; the invite is gone (cancelled or answered by hand?)" or ""),
+                inv)
+            return
+        end
+        local recipe = P.learned.auto_accept
+        if not recipe then
+            note5("the invite is under " .. acts.role_text(role) .. " (" .. how .. "). Missing: the accept call "
+                .. "itself. Accept this one by hand: the mod learns the call and accepts the next invite itself", inv)
+            return
+        end
+        local g = ids[role]
+        local from = "learned from your accept by hand on " .. tostring(recipe.on)
+        local ok, res = run_recipe("auto_accept", "auto_accept", { method = recipe.method, args = recipe.args, from = from },
+            function(r)
+                if r == "inviter.hunter" or r == "inviter.user" then
+                    if r ~= role then return nil, "the invite is under " .. acts.role_text(role) .. ", " .. how end
+                    return g
+                end
+                if r == "invite.quest" then return quest_data(g), "the game's invite list has no quest data for it" end
+                return nil, "unknown role"
+            end, { [role] = "asked: " .. how, ["invite.quest"] = "read from the game's invite list" })
+        if not ok then
+            note5("not accepted: " .. tostring(res), inv)
+            return
+        end
+        accepting = { g = g, mission = inv.mission, who = who(inv.hunter), deadline = clock() + M.ACCEPT_CHECK_S }
+        P.status.auto_accept = string.format("accepting the invite for mission %s; waiting for the game", tostring(inv.mission))
+    end
+
+    local function handle_invite(inv)
         local verdict, why = coop.decide_invite({ members = members(), peers = app.link.peers,
             own_story = app.story_point(), safe = P.safe() }, inv)
-        local text
-        if verdict == "accept" then
-            text = "would accept now" .. (why and (" (" .. why .. ")") or "") .. "; the act is locked, accept by hand"
-        elseif verdict == "wait" then
-            text = "would accept after the conversation or cutscene; the act is locked, accept by hand"
-        else
-            text = "would not accept: " .. why
+        if verdict == "refuse" then return note5("not accepting: " .. why, inv) end
+        local ok, gwhy = act_gate("auto_accept")
+        if not ok then return note5("not accepting by itself (" .. gwhy .. "): accept by hand", inv) end
+        if accepting then return note5("another accept is still under way: accept this one by hand if you want it", inv) end
+        if verdict == "wait" then
+            pending = { inv = inv, deadline = clock() + M.WAIT_SAFE_S }
+            return note5("waits for the end of the conversation or cutscene (up to " .. M.WAIT_SAFE_S .. " s)", inv)
         end
-        P.status.auto_accept = string.format("last invite (mission %s): %s", tostring(inv.mission), text)
-        log:info("auto_accept: invite from %s for mission %s: %s", who, tostring(inv.mission), text)
+        accept_now(inv)
+    end
+
+    bus:on("quest_invite", function(inv)
+        if not active("auto_accept") then return end
+        inv.at = clock()
+        recent[#recent + 1] = inv
+        while #recent > 4 or (recent[1] and recent[1].at < inv.at - 120) do table.remove(recent, 1) end
+        handle_invite(inv)
     end)
 
-    -- Step 6
+    local function tick5(now)
+        if accepting then
+            local still = rcall("Net_Party.isRecvInviteQuest", net_party(), accepting.g)
+            local me = self_member()
+            local in_quest = me and rcall("Net_UserInfo.get_IsQuest", me.ui)
+            -- Taken = the game no longer lists the invite. Whether this PC shows "in a quest" is reported, not required
+            -- (that flag on the Link Party's own entry is not shown to follow a quest join yet).
+            if still == false then
+                A5:outcome(true, string.format("the invite for mission %s is taken (in a quest: %s)",
+                    tostring(accepting.mission), in_quest == true and "yes" or (in_quest == false and "not yet" or "?")))
+                P.status.auto_accept = string.format("accepted the invite for mission %s by itself",
+                    tostring(accepting.mission))
+                accepting = nil
+            elseif now >= accepting.deadline then
+                A5:outcome(false, string.format("the invite is still there after %d s", M.ACCEPT_CHECK_S))
+                P.status.auto_accept = "stopped for this session: " .. tostring(A5.stopped)
+                accepting = nil
+            end
+        end
+        if pending then
+            local inv = pending.inv
+            local safe = P.safe()
+            if safe == true then
+                pending = nil
+                handle_invite(inv)
+            elseif now >= pending.deadline then
+                pending = nil
+                note5("still in a conversation or cutscene after " .. M.WAIT_SAFE_S .. " s: accept by hand", inv)
+            end
+        end
+    end
+
+    -- Step 6 -----------------------------------------------------------------------------------------------------
+    local A6 = P.acts.relink
+    local relink_seen = {}  -- peer id -> { at, hunter } of RELINK messages
+    local dropped_at        -- when our own game left for a story event
+    local awaiting          -- { peer, deadline }: we accept this friend's next Environment Link invite
+    local linking           -- { kind = "invite" | "accept", deadline }: the game is answering our call
+    local FALLBACK = "the party regroups at the hunt (step 5)"
+    local function note6(text)
+        P.status.relink = text
+        log:info("relink: %s", text)
+    end
+
+    local function invite_now()
+        local recipe = P.learned.relink_invite or M.SCRIPT_RECIPES.relink_invite
+        local from = P.learned.relink_invite and ("learned from your invite by hand on " .. tostring(recipe.on))
+            or ("as " .. acts.SCRIPT .. " makes this call")
+        local ok, res = run_recipe("relink", "relink_invite", { method = recipe.method, args = recipe.args, from = from },
+            function(r)
+                if r == "empty_guid" then
+                    local f = resolved["Guid.Empty"]
+                    local okg, v = pcall(function() return f:get_data(nil) end)
+                    return okg and v or nil, "System.Guid.Empty not readable"
+                end
+                if r == "self.stage" then return own_stage(), "your stage is not known" end
+                return nil, "unknown role"
+            end, { empty_guid = from, ["self.stage"] = "read from your game (Net_UserInfo.get_FieldId)" })
+        if not ok then
+            note6("could not invite the party back (" .. tostring(res) .. "): " .. FALLBACK)
+            return
+        end
+        linking = { kind = "invite", deadline = clock() + M.INVITE_CHECK_S }
+        P.status.relink = "invited the party back into Environment Link; waiting for a friend to join"
+    end
+
+    local function arm_accept(p, why)
+        awaiting = { peer = p, deadline = clock() + M.RELINK_WAIT_S }
+        note6(string.format("%s: accepting their Environment Link invite when it comes (up to %d s)", why,
+            M.RELINK_WAIT_S))
+    end
+
     bus:on("sync_left", function(ev)
         if not active("relink") then return end
         local verdict, why = coop.decide_sync_left({ members = members(), peers = app.link.peers,
             story_event = resolved["PARTY_SYNC_OPTION.LEAVE_StoryEvent"] }, ev.option)
-        local text
-        if verdict == "relink" then
-            text = "would re-link now; the act is locked, so the party regroups at the hunt (M1)"
-        elseif verdict == "fallback" then
-            text = "no re-link (" .. why .. "): the party regroups at the hunt (M1)"
-        else
-            text = why .. ": nothing to do"
+        local head = string.format("the game left Environment Link (option %s)", tostring(ev.option))
+        if verdict == "ignore" then return note6(head .. ": " .. why .. ": nothing to do") end
+        if verdict == "fallback" then return note6(head .. ": no re-link (" .. why .. "): " .. FALLBACK) end
+        local ok, gwhy = act_gate("relink")
+        if not ok then return note6(head .. ": not re-linking by itself (" .. gwhy .. "): " .. FALLBACK) end
+        dropped_at = clock()
+        local sent = 0
+        for _, p in pairs(app.link.peers) do
+            if p.state == "compatible" and app.link:send(p, "RELINK", { st = own_stage() or -1 }) then sent = sent + 1 end
         end
-        P.status.relink = "last time the game left Environment Link: " .. text
-        log:info("relink: the game left Environment Link (option %s): %s", tostring(ev.option), text)
+        note6(string.format("%s: told %d friend(s); re-linking in %d s", head, sent, M.RELINK_DECIDE_S))
+        app.sched:after("relink_decide", M.RELINK_DECIDE_S, function()
+            -- Both dropped: the lower hunter ID invites, the other accepts. Hunter IDs are compared, never logged.
+            for _, s in pairs(relink_seen) do
+                if s.at >= dropped_at - 10 and s.hunter and app.self_hunter and s.hunter < app.self_hunter then
+                    return arm_accept(s.peer, "your friend " .. s.peer.log_id .. " left too and invites")
+                end
+            end
+            invite_now()
+        end)
     end)
 
-    -- Step 7
+    local function tick6(now)
+        if linking then
+            local me = self_member()
+            local back = 0
+            for _, m in ipairs(members()) do
+                if not m.self and m.sync then back = back + 1 end
+            end
+            local ok = me and me.sync and (linking.kind == "accept" or back > 0)
+            if ok then
+                A6:outcome(true, linking.kind == "invite" and string.format("%d friend(s) back in Environment Link", back)
+                    or "you are back in Environment Link")
+                P.status.relink = "back in Environment Link by itself"
+                linking = nil
+            elseif now >= linking.deadline then
+                A6:outcome(false, linking.kind == "invite" and
+                    string.format("no friend back in Environment Link after %d s", M.INVITE_CHECK_S)
+                    or string.format("not back in Environment Link after %d s", M.ACCEPT_CHECK_S))
+                P.status.relink = "stopped for this session: " .. tostring(A6.stopped) .. "; " .. FALLBACK
+                linking = nil
+            end
+            return
+        end
+        if not awaiting then return end
+        if now >= awaiting.deadline then
+            note6(string.format("no Environment Link invite from friend %s within %d s: %s", awaiting.peer.log_id,
+                M.RELINK_WAIT_S, FALLBACK))
+            awaiting = nil
+            return
+        end
+        local m = member_by_hunter(awaiting.peer.expected_hunter)
+        if not m or P.safe() == false then return end
+        local ids = ids_of(m.ui)
+        local np = net_party()
+        local role, how = acts.ask_one(ids, { "inviter.hunter", "inviter.user" }, function(g)
+            return rcall("Net_Party.isRecvInviteSync", np, g)
+        end, "the game's isRecvInviteSync")
+        if not role then return end -- not there yet: keep waiting quietly
+        local g = ids[role]
+        local info = rcall("Net_Party.getInviteSyncInfo", np, g)
+        local learned = P.learned.relink_accept
+        local recipe = learned or M.SCRIPT_RECIPES.relink_accept
+        local from = learned and ("learned from your accept by hand on " .. tostring(learned.on))
+            or ("as " .. acts.SCRIPT .. " makes this call")
+        local args = {}
+        for i, r in ipairs(recipe.args) do args[i] = r == "@asked" and role or r end
+        local peer = awaiting.peer
+        awaiting = nil
+        local ok, res = run_recipe("relink", "relink_accept", { method = recipe.method, args = args, from = from },
+            function(r)
+                if r == "inviter.hunter" or r == "inviter.user" then
+                    if r ~= role then return nil, "the invite is under " .. acts.role_text(role) .. ", " .. how end
+                    return g
+                end
+                if r == "invite.password" then return field(info, "_Password"), "the invite has no password field" end
+                if r == "invite.stage" then return field(info, "_Stage"), "the invite has no stage field" end
+                return nil, "unknown role"
+            end, { [role] = "asked: " .. how, ["invite.password"] = "read from the game's invite, " .. from,
+                   ["invite.stage"] = "read from the game's invite, " .. from })
+        if not ok then
+            note6("did not accept " .. peer.log_id .. "'s invite (" .. tostring(res) .. "): " .. FALLBACK)
+            return
+        end
+        linking = { kind = "accept", deadline = now + M.ACCEPT_CHECK_S }
+        P.status.relink = "accepted " .. peer.log_id .. "'s Environment Link invite; waiting for the game"
+    end
+
+    -- Learning from a call made by hand: each argument matched to a role, saved as roles only.
+    bus:on("hand_call", function(act, id, v, names, contexts)
+        local part = act == "auto_accept" and "auto_accept" or "relink"
+        if not active(part) then return end
+        local call = M.CALLS[act][id]
+        local tag = tag_of(part)
+        local roles, why
+        for _, ctx in ipairs(contexts) do
+            roles, why = acts.learn(names, v, ctx)
+            if roles then break end
+        end
+        if not roles then
+            log:info("%s: your %s by hand went through %s: %s, so the mod cannot make that call; it stays by hand",
+                tag, act == "relink_invite" and "invite" or "accept", call.label, why or "no Link Party member to match")
+            if act == "auto_accept" and not P.learned.auto_accept then
+                P.status.auto_accept = "cannot learn the accept: " .. call.label .. " got " .. tostring(why)
+            end
+            return
+        end
+        local old = P.learned[act]
+        -- One hand accept can go through both step 5 calls: keep acceptInviteLinkPartyQuest if it was learned.
+        if old and old.method == "NRM.acceptInviteLinkPartyQuest" and id ~= old.method then return end
+        P.learned[act] = { method = id, args = roles, on = today() }
+        save_learned()
+        log:info("%s: learned from your %s by hand: %s; from the next one on the mod makes this call itself", tag,
+            act == "relink_invite" and "invite" or "accept",
+            (acts.describe(call.label, call.names, roles, nil):gsub(" %[%?%]", "")))
+    end)
+
+    -- Step 7 -----------------------------------------------------------------------------------------------------
+    local A7 = P.acts.follow_story
     local function follow_gate()
         local pok, pwhy = party()
         return follow_story.gate({
@@ -198,9 +648,9 @@ function M.start(app, env)
     end
     P.follow_gate = follow_gate
 
-    bus:on("own_step", function(kind, a)
+    bus:on("own_step", function(kind, a, by_mod)
         P.follow:own_step(kind, a)
-        if not active("follow_story") then return end
+        if by_mod or not active("follow_story") then return end
         local ok, why = follow_gate()
         if not ok then
             log:info("follow: your game recorded %s %s; not sent (%s)", kind, args_text(a), why)
@@ -219,6 +669,17 @@ function M.start(app, env)
     end)
 
     bus:on("net_message", function(p, msg)
+        if msg.t == "RELINK" then
+            relink_seen[p.id] = { at = clock(), hunter = p.expected_hunter, peer = p }
+            if not active("relink") or p.state ~= "compatible" then return end
+            if dropped_at and dropped_at >= clock() - 10 then return end -- our own drop decides (relink_decide)
+            local ok, why = act_gate("relink")
+            if not ok then
+                return note6(string.format("friend %s left Environment Link for a story event: not re-linking by "
+                    .. "itself (%s): %s", p.log_id, why, FALLBACK))
+            end
+            return arm_accept(p, "friend " .. p.log_id .. " left Environment Link for a story event")
+        end
         if msg.t ~= "STORY_STEP" then return end
         if not active("follow_story") then return end
         local ok, why = follow_gate()
@@ -236,6 +697,48 @@ function M.start(app, env)
         if p.state ~= "compatible" then drop_steps(p.id .. "/", "the friend is " .. p.state) end
     end)
 
+    -- Records one leader step through the follower's own controller of that mission. Returns true if called.
+    local function record(item)
+        local s = item.step
+        local from = util.short_id(item.from:match("^(.-)/"))
+        local mission = s.a[1]
+        local ctrl = rcall("MissionManager.getEnableMissionController", sdk.get_managed_singleton("app.MissionManager"),
+            mission)
+        if not ctrl then
+            P.follow.stats.refused = P.follow.stats.refused + 1
+            log:info("follow: step %s %s from peer %s not recorded: your game has no active mission %s (not in the "
+                .. "same mission)", s.k, args_text(s.a), from, tostring(mission))
+            return
+        end
+        local m, args, what
+        if s.k == "objective" then
+            m, args = resolved["MissionController.setClearObjective"], { s.a[1], s.a[2], s.a[3] == 1 }
+            what = string.format("MissionController.setClearObjective(mission = %d, objective = %d, Boolean = %s) "
+                .. "[the leader's own game call, from peer %s], on your controller of mission %d [asked: "
+                .. "MissionManager.getEnableMissionController]", s.a[1], s.a[2], tostring(s.a[3] == 1), from, mission)
+        else
+            m, args = resolved["MissionController.setMissionClear"], {}
+            what = string.format("MissionController.setMissionClear() [the leader's own game call, from peer %s], on "
+                .. "your controller of mission %d [asked: MissionManager.getEnableMissionController]", from, mission)
+        end
+        local before = app.story_point()
+        P.acting = true
+        local ok = A7:call(what, m, ctrl, args, #args)
+        P.acting = false
+        if not ok then
+            P.follow.stopped = "a call failed: " .. tostring(A7.stopped)
+            P.follow.queue = {}
+            return
+        end
+        P.follow:own_step(s.k, s.a)
+        local after = app.story_point()
+        if not P.follow:check_progress(app.self_hunter, after) then
+            A7:stop(P.follow.stopped)
+            return
+        end
+        A7:outcome(true, string.format("recorded; your story point %d before, %d after", before, after))
+    end
+
     local was_stopped
     local function follow_tick()
         if not active("follow_story") then
@@ -250,12 +753,9 @@ function M.start(app, env)
         end
         local ok, why = follow_gate()
         P.status.follow_story = P.follow.stopped and ("stopped: " .. P.follow.stopped)
-            or (ok and string.format("ready, watch only (%d queued, %d would have been recorded, %d refused)",
-                #P.follow.queue, P.follow.stats.applied, P.follow.stats.refused) or ("refused: " .. why))
-        P.follow:drain(P.safe(), function(item)
-            log:info("follow: would record %s %s from peer %s now, at a safe moment; the act is locked",
-                item.step.k, args_text(item.step.a), util.short_id(item.from:match("^(.-)/")))
-        end)
+            or (ok and string.format("ready, acts at safe moments (%d queued, %d recorded, %d refused)",
+                #P.follow.queue, A7.calls, P.follow.stats.refused) or ("refused: " .. why))
+        if ok then P.follow:drain(P.safe(), record) end
     end
 
     -- Step 4 (read only): the methods steps 5 to 7 need, from REFramework's type database, once per start or switch-on.
@@ -281,8 +781,25 @@ function M.start(app, env)
         end
     end
 
+    -- What each act does by itself, said once when it is switched on (an unattended start reads these lines).
+    local function armed_text(name)
+        if not feats.acts.on and name ~= "follow_story" then
+            return "acts unavailable: " .. tostring(feats.acts.reason)
+        end
+        if name == "auto_accept" then
+            local r = P.learned.auto_accept
+            return r and ("acts by itself with the accept call learned on " .. tostring(r.on) .. " ("
+                .. M.CALLS.auto_accept[r.method].label .. ")")
+                or "acts by itself once the accept call is learned: the first invite is accepted by hand"
+        elseif name == "relink" then
+            return "acts by itself: invite and accept " .. ((P.learned.relink_invite or P.learned.relink_accept)
+                and "partly learned by hand, the rest " or "") .. "as " .. acts.SCRIPT .. " makes them"
+        end
+        return "acts by itself at safe moments through the game's own story routines, forward only"
+    end
+
     local last_switch = {}
-    app.sched:every("parts", 1.0, function()
+    app.sched:every("parts", 1.0, function(now)
         link_summary()
         probe_sync()
         signatures_once()
@@ -290,18 +807,20 @@ function M.start(app, env)
             local on = active(name) == true
             if last_switch[name] ~= on then
                 last_switch[name] = on
-                local tag = name == "follow_story" and "follow" or name
+                local tag = tag_of(name)
                 if not available(name) then
                     local f = feats[name]
                     P.status[name] = "unavailable: " .. tostring(f and f.reason or "party or story feature off")
                     if cfg:get("part_" .. name) then log:warn("%s: %s", tag, P.status[name]) end
                 else
-                    P.status[name] = on and "on, watch only: nothing seen yet" or "off"
-                    log:info("%s: %s", tag, on and "on (watch only)" or "off")
+                    P.status[name] = on and ("on, " .. armed_text(name) .. "; nothing seen yet") or "off"
+                    log:info("%s: %s", tag, on and ("on, " .. armed_text(name)) or "off")
                 end
             end
             if on then ensure_hooks(name) end
         end
+        if active("auto_accept") then tick5(now) else pending, accepting = nil, nil end
+        if active("relink") then tick6(now) else awaiting, linking = nil, nil end
         follow_tick()
     end)
 

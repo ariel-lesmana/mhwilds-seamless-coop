@@ -13,6 +13,7 @@ M.features = {
     auto_accept = { label = "Step 5: hunt invite" },
     relink = { label = "Step 6: Environment Link dropped" },
     follow_story = { label = "Step 7: follow the leader's story" },
+    acts = { label = "Steps 5 and 6: making the game calls" },
 }
 
 -- Methods named without their parameter list resolve by name (first overload). Their parameter types are checked and
@@ -78,6 +79,50 @@ M.entries = {
       sig = "setMissionClear", feature = "follow_story" },
     { id = "Net_UserInfo.get_PlName", kind = "method", type = "app.Net_UserInfo", sig = "get_PlName()",
       feature = "follow_story" }, -- hunter name, shown in the panel only when marking a test character
+    -- step 7 acts: the follower's own controller of the leader's mission (game-model.md §7), and the leader's mission
+    { id = "MissionManager.getEnableMissionController", kind = "method", type = "app.MissionManager",
+      sig = "getEnableMissionController(app.MissionIDList.ID)", feature = "follow_story" },
+    { id = "MissionController.get_ParentMissionID", kind = "method", type = "app.MissionController",
+      sig = "get_ParentMissionID()", feature = "follow_story" },
+
+    -- acts (steps 5 and 6): where the calls go and the IDs they take. NetworkManager's _Party and _RequestManager
+    -- fields as a public script for this game reads them (features/acts.lua SCRIPT); signatures: signatures.log.
+    { id = "NetworkManager._Party", kind = "field", type = "app.NetworkManager", name = "_Party", feature = "acts" },
+    { id = "NetworkManager._RequestManager", kind = "field", type = "app.NetworkManager", name = "_RequestManager",
+      feature = "acts" },
+    { id = "Net_UserInfo.get_UserId", kind = "method", type = "app.Net_UserInfo", sig = "get_UserId()", feature = "acts" },
+    { id = "Guid.Empty", kind = "field", type = "System.Guid", name = "Empty", feature = "acts" },
+
+    -- step 5 acts: is the invite there, under which ID (asked), the two accept calls a hand accept may use (learned),
+    -- the invite's quest data, and whether this PC is in a quest afterwards
+    { id = "Net_Party.isRecvInviteQuest", kind = "method", type = "app.Net_Party", sig = "isRecvInviteQuest(System.Guid)",
+      feature = "auto_accept" },
+    { id = "NRM.acceptInviteLinkPartyQuest", kind = "method", type = "app.NetworkRequestManager",
+      sig = "acceptInviteLinkPartyQuest(System.Guid, System.Action`2<System.Boolean,app.NETWORK_ERROR_CODE>)",
+      feature = "auto_accept" },
+    { id = "Net_Party.checkAndAcceptSyncQuest", kind = "method", type = "app.Net_Party",
+      sig = "checkAndAcceptSyncQuest(System.Boolean, app.cActiveQuestData)", feature = "auto_accept" },
+    { id = "Net_Party.getRecvInviteQuestIndex", kind = "method", type = "app.Net_Party",
+      sig = "getRecvInviteQuestIndex(System.Guid)", feature = "auto_accept" },
+    { id = "Net_Party.get_InvitedQuestList", kind = "method", type = "app.Net_Party", sig = "get_InvitedQuestList()",
+      feature = "auto_accept" },
+    { id = "Net_UserInfo.get_IsQuest", kind = "method", type = "app.Net_UserInfo", sig = "get_IsQuest()",
+      feature = "auto_accept" },
+
+    -- step 6 acts: the Environment Link invite (sent and received) and its accept
+    { id = "Net_Party.isRecvInviteSync", kind = "method", type = "app.Net_Party", sig = "isRecvInviteSync(System.Guid)",
+      feature = "relink" },
+    { id = "Net_Party.getInviteSyncInfo", kind = "method", type = "app.Net_Party", sig = "getInviteSyncInfo(System.Guid)",
+      feature = "relink" },
+    { id = "NRM.inviteLinkPartySync", kind = "method", type = "app.NetworkRequestManager",
+      sig = "inviteLinkPartySync(System.Guid, app.FieldDef.STAGE, System.Action`2<System.Boolean,app.NETWORK_ERROR_CODE>)",
+      feature = "relink" },
+    { id = "NRM.acceptInviteLinkPartySync", kind = "method", type = "app.NetworkRequestManager",
+      sig = "acceptInviteLinkPartySync(System.Guid, System.Action`2<System.Boolean,app.NETWORK_ERROR_CODE>, "
+          .. "System.String, System.Boolean)",
+      feature = "relink" },
+    { id = "Net_UserInfo.get_FieldId", kind = "method", type = "app.Net_UserInfo", sig = "get_FieldId()",
+      feature = "relink" },
 }
 
 return M

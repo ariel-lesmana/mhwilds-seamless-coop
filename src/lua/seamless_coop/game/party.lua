@@ -16,7 +16,8 @@ end
 function M.new(sdk, resolved)
     local self = {}
 
-    -- Returns a list of { self, hunter, name, platform, index, progress, sync, hunter_name }, or nil if unavailable.
+    -- Returns a list of { self, hunter, name, platform, index, progress, sync, hunter_name, ui }, or nil if
+    -- unavailable. `ui` is the game's Net_UserInfo object (the acts read the member's IDs from it when they call).
     function self.members()
         local nm = sdk.get_managed_singleton("app.NetworkManager")
         if not nm then return nil end
@@ -40,6 +41,7 @@ function M.new(sdk, resolved)
                     progress = math.tointeger(call(resolved, "Net_UserInfo.get_MemberListProgressId", ui)),
                     sync = call(resolved, "Net_UserInfo.get_IsPartySync", ui) == true,
                     hunter_name = call(resolved, "Net_UserInfo.get_PlName", ui), -- optional, panel only
+                    ui = ui,
                 }
             end
         end

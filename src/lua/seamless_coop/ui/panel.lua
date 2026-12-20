@@ -82,7 +82,8 @@ local function draw_party(app, imgui)
     imgui.tree_pop()
 end
 
--- Steps 3 to 7 of the M2 test build: one switch and one status line each (docs/testing/m2-test-build.md).
+-- Steps 3 to 7 of the M2 test build: one switch and one status line each, and for steps 5 to 7 whether they act
+-- (docs/testing/m2-test-build.md).
 local function draw_parts(app, imgui)
     if not imgui.tree_node(S.parts_header) then return end
     local P = app.parts
@@ -95,8 +96,17 @@ local function draw_parts(app, imgui)
         if not P.available(name) or status:find("^cannot") or status:find("^stopped") then color = RED end
         if status:find("^refused") then color = YELLOW end
         imgui.text_colored("    " .. status, color)
-        if parts_mod.LOCKED[name] and P.active(name) then
-            imgui.text_colored("    Act locked until a test log shows " .. parts_mod.LOCKED[name], GREY)
+        local act = P.acts[name]
+        if act and act.stopped then
+            imgui.text_colored("    Stopped for this session: " .. act.stopped, RED)
+        elseif name == "auto_accept" and P.active(name) then
+            local r = P.learned.auto_accept
+            imgui.text_colored(r and ("    Accept call learned on " .. tostring(r.on) .. ": the mod accepts by itself")
+                or "    Accept call not learned yet: accept the first invite by hand, the mod learns it", r and GREEN or YELLOW)
+        end
+        if act and P.active(name) and name ~= "follow_story" then
+            local ok, why = P.act_gate(name)
+            if not ok and not act.stopped then imgui.text_colored("    Not acting: " .. tostring(why), YELLOW) end
         end
     end
     -- Step 7 safety: this character and this launch's save backup.

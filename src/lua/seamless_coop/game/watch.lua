@@ -1,7 +1,9 @@
 -- Watch-only hooks for the test parts (implementation plan §6.1: hooks capture arguments and post events, nothing
 -- more). The game's method always runs unchanged (CALL_ORIGINAL). Arguments are copied as integers (numbers, enum
--- values, booleans as 1/0) or kept as the managed object; strings and value types are never read.
--- Same argument rules as the research probe (re/probes/seamless_probe.lua).
+-- values, booleans as 1/0), a Guid or a String as its text (kept in memory to match it to a role, never logged), or
+-- kept as the managed object; other value types are not read.
+local sdk_env = require("seamless_coop.game.sdk_env")
+
 local M = {}
 
 local PRIM = {
@@ -42,9 +44,16 @@ function M.param_names(m)
     return out
 end
 
+local function text(v)
+    if type(v) == "string" or v == nil then return v end
+    local ok, s = pcall(function() return v:call("ToString()") end)
+    return ok and type(s) == "string" and s or nil
+end
+
 -- Hooks method handle `m`. Before installing, its leading parameter types must equal `expect` (list of type names,
--- may be empty). on_call(values) gets one entry per parameter: an integer for numbers/enums/booleans, the managed
--- object for reference types, false for anything else. on_call runs inside the game's call: keep it tiny.
+-- may be empty). on_call(values, this, names) gets one entry per parameter: an integer for numbers/enums/booleans, a
+-- Guid or String as text, the managed object for reference types, false for null or anything else; `this` is the
+-- object the method runs on (nil for a static one). on_call runs inside the game's call: keep it tiny.
 -- Returns true, "name(params)" or false, reason. Never raises.
 function M.install(sdk, m, expect, on_call)
     local ok, res = pcall(function()
@@ -64,7 +73,11 @@ function M.install(sdk, m, expect, on_call)
                 local values = {}
                 for i, k in ipairs(kinds) do
                     local ptr = args[base + i - 1]
-                    if k == "obj" then
+                    if names[i] == "System.Guid" and ptr ~= nil then
+                        values[i] = sdk_env.guid_to_string(sdk.to_valuetype(ptr, "System.Guid")) or false
+                    elseif names[i] == "System.String" then
+                        values[i] = ptr ~= nil and text(sdk.to_managed_object(ptr)) or false
+                    elseif k == "obj" then
                         values[i] = ptr ~= nil and sdk.to_managed_object(ptr) or false
                     elseif k == "vt" or ptr == nil then
                         values[i] = false
@@ -72,7 +85,7 @@ function M.install(sdk, m, expect, on_call)
                         values[i] = as_int(sdk, ptr, k)
                     end
                 end
-                on_call(values)
+                on_call(values, base == 3 and args[2] ~= nil and sdk.to_managed_object(args[2]) or nil, names)
             end)
             return sdk.PreHookResult.CALL_ORIGINAL
         end, function(retval) return retval end)

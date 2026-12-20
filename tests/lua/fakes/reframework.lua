@@ -35,6 +35,11 @@ function M.data_store()
     return store
 end
 
+-- An object whose fields the mod reads with obj:get_field(name), as REFramework's managed objects.
+function M.fobj(fields)
+    return { fields = fields or {}, get_field = function(self, name) return self.fields[name] end }
+end
+
 -- A managed-object stand-in: methods by name, fields by name.
 function M.object(type_name, methods, fields)
     return { type_name = type_name, methods = methods or {}, fields = fields or {} }
@@ -67,7 +72,8 @@ function M.sdk(types, singletons)
         local h = assert(sdk.hooks[name], "no hook on " .. name)
         return h.pre(args)
     end
-    function sdk.to_managed_object(p) return p end
+    function sdk.to_managed_object(p) if p == 0 then return nil end return p end -- a null pointer is 0
+    function sdk.to_valuetype(p) return p end
     function sdk.to_int64(p) return p end
     function sdk.find_type_definition(name)
         local t = types[name]
@@ -77,7 +83,21 @@ function M.sdk(types, singletons)
             if type(spec) == "function" then spec = { fn = spec } end
             local mname = sig:match("^([^(]+)")
             return {
-                call = function(_, obj, ...) return spec.fn(obj, ...) end,
+                -- Like REFramework, a call goes through the method's hook if one is installed (Booleans as 1/0).
+                call = function(_, obj, ...)
+                    local h = sdk.hooks[mname]
+                    if h then
+                        local raw = table.pack(...)
+                        local args = { 0, obj }
+                        for i = 1, raw.n do
+                            local v = raw[i]
+                            if v == true then v = 1 elseif v == false then v = 0 end
+                            args[i + 2] = v
+                        end
+                        h.pre(args)
+                    end
+                    return spec.fn(obj, ...)
+                end,
                 get_name = function() return mname end,
                 get_param_types = function() return spec.params or {} end,
                 is_static = function() return spec.static == true end,
@@ -176,25 +196,61 @@ function M.guid(d1, d2, d3, bytes)
     return { get_field = function(_, name) return f[name] end }
 end
 
+local sdk_env = require("seamless_coop.game.sdk_env")
+local function gtext(g) return g and sdk_env.guid_to_string(g) or nil end
+M.gtext = gtext
+M.ZERO = M.guid(0, 0, 0, { 0, 0, 0, 0, 0, 0, 0, 0 })
+
 -- Net_Party's leaveLinkPartySync as build 26623353 names it (the hook name tests fire).
 M.LEAVE_SYNC = "app.NetworkRequestManager.INet_LinkParty.leaveLinkPartySync"
 
 -- A fake game implementing every registry entry. members: list of
--- { valid, self, hunter (guid), name, platform, index, progress, sync }.
+-- { valid, self, hunter (guid), user (guid), name, platform, index, progress, sync, stage, in_quest }.
+-- Invites: g.quest_invites[guid text] = { mission, quest }, g.sync_invites[guid text] = { password, stage }, keyed by
+-- whichever ID the test chooses (the game's own choice is what the mod must find out). g.calls lists every act call.
+-- g.refuse = { quest = "error" | "ignore", sync = ..., invite = ... } makes the game refuse.
 function M.game(opts)
     opts = opts or {}
     local g = { members = opts.members or {}, progress = opts.progress or 250, link_value = 3, talking = false,
-                cutscene = false }
+                cutscene = false, quest_invites = {}, sync_invites = {}, calls = {}, refuse = {}, controllers = {},
+                quest_list = M.fobj({ _Array = { get_elements = function() return {} end } }) }
+    local function me()
+        for _, m in ipairs(g.members) do
+            if m.self then return m end
+        end
+    end
+    local function record(name, ...) g.calls[#g.calls + 1] = { name = name, args = table.pack(...) } end
+    function g.called(name)
+        local out = {}
+        for _, c in ipairs(g.calls) do
+            if c.name == name then out[#out + 1] = c end
+        end
+        return out
+    end
+    -- The controller of an active mission on this PC: records the story steps the mod makes.
+    function g.activate(mission)
+        local c = { mission = mission, steps = {} }
+        g.controllers[mission] = c
+        return c
+    end
+    local party, nrm = { name = "party" }, { name = "nrm" }
     local list = { fields = {} }
     list.fields._ListInfo = { get_elements = function() return g.members end }
-    local uim, nm, mm = { name = "uim" }, { name = "nm" }, { name = "mm" }
+    local uim, mm = { name = "uim" }, { name = "mm" }
+    local nm = { name = "nm", fields = { _Party = party, _RequestManager = nrm } }
+    local GUID = M.ptype("System.Guid", "vt")
+    local ACTION = M.ptype("System.Action`2<System.Boolean,app.NETWORK_ERROR_CODE>", "obj")
+    local BOOL = M.ptype("System.Boolean", "prim")
     local function getter(key) return function(o) return o[key] end end
     g.types = {
         ["app.MissionManager"] = { methods = {
             ["getProgressId()"] = function() return g.progress end,
             ["getPartySyncProgressId()"] = function() return 0 end,
+            ["getEnableMissionController(app.MissionIDList.ID)"] = function(_, mission) return g.controllers[mission] end,
         } },
-        ["app.NetworkManager"] = { methods = { ["get_UserInfoManager()"] = function() return uim end } },
+        ["app.NetworkManager"] = { methods = { ["get_UserInfoManager()"] = function() return uim end },
+                                   fields = { _Party = true, _RequestManager = true } },
+        ["System.Guid"] = { fields = { Empty = M.ZERO } },
         ["app.Net_UserInfoManager"] = { methods = {
             ["getUserInfoList(app.net_session_manager.SESSION_TYPE)"] = function(_, st)
                 assert(st == g.link_value, "expected the LINK session type")
@@ -213,6 +269,9 @@ function M.game(opts)
             ["get_MemberListProgressId()"] = getter("progress"),
             ["get_IsPartySync()"] = getter("sync"),
             ["get_PlName()"] = getter("pl_name"),
+            ["get_UserId()"] = getter("user"),
+            ["get_FieldId()"] = function(o) return o.stage or 0 end,
+            ["get_IsQuest()"] = function(o) return o.in_quest == true end,
         } },
         ["app.DialogueManager"] = { methods = { ["get_IsTalking()"] = function() return g.talking end } },
         ["app.DemoMediator"] = { methods = { ["isExistRequestPlaying()"] = function() return g.cutscene end } },
@@ -222,12 +281,67 @@ function M.game(opts)
             -- build 26623353: only the explicit interface method, no plain leaveLinkPartySync
             [M.LEAVE_SYNC .. "(System.Boolean, app.Net_Party.PARTY_SYNC_OPTION)"] = { fn = function() end,
                 params = { M.ptype("System.Boolean", "prim"), M.ptype("app.Net_Party.PARTY_SYNC_OPTION", "enum") } },
+            ["isRecvInviteQuest(System.Guid)"] = function(_, id) return g.quest_invites[gtext(id)] ~= nil end,
+            ["getRecvInviteQuestIndex(System.Guid)"] = function(_, id)
+                local inv = g.quest_invites[gtext(id)]
+                return inv and inv.index or -1
+            end,
+            ["get_InvitedQuestList()"] = function() return g.quest_list end,
+            ["checkAndAcceptSyncQuest(System.Boolean, app.cActiveQuestData)"] = { params = { BOOL,
+                M.ptype("app.cActiveQuestData", "obj") }, fn = function(_, b, quest)
+                record("checkAndAcceptSyncQuest", b, quest)
+                for key, inv in pairs(g.quest_invites) do
+                    if inv.quest == quest then
+                        g.quest_invites[key] = nil
+                        me().in_quest = true
+                    end
+                end
+                return true
+            end },
+            ["isRecvInviteSync(System.Guid)"] = function(_, id) return g.sync_invites[gtext(id)] ~= nil end,
+            ["getInviteSyncInfo(System.Guid)"] = function(_, id)
+                local inv = g.sync_invites[gtext(id)]
+                return inv and M.fobj({ _Password = inv.password, _Stage = inv.stage }) or nil
+            end,
+        } },
+        ["app.NetworkRequestManager"] = { methods = {
+            ["acceptInviteLinkPartyQuest(System.Guid, System.Action`2<System.Boolean,app.NETWORK_ERROR_CODE>)"] = {
+                params = { GUID, ACTION }, fn = function(_, id, cb)
+                    record("acceptInviteLinkPartyQuest", id, cb)
+                    if g.refuse.quest == "error" then error("NullReferenceException") end
+                    if g.refuse.quest == "ignore" then return end
+                    if g.quest_invites[gtext(id)] then
+                        g.quest_invites[gtext(id)] = nil
+                        me().in_quest = true
+                    end
+                end },
+            ["acceptInviteLinkPartySync(System.Guid, System.Action`2<System.Boolean,app.NETWORK_ERROR_CODE>, "
+                .. "System.String, System.Boolean)"] = { params = { GUID, ACTION, M.ptype("System.String", "obj"), BOOL },
+                fn = function(_, id, cb, pw, b)
+                    record("acceptInviteLinkPartySync", id, cb, pw, b)
+                    if g.refuse.sync == "error" then error("refused") end
+                    local inv = g.sync_invites[gtext(id)]
+                    if inv and inv.password == pw and g.refuse.sync ~= "ignore" then
+                        g.sync_invites[gtext(id)] = nil
+                        me().sync = true
+                    end
+                end },
+            ["inviteLinkPartySync(System.Guid, app.FieldDef.STAGE, System.Action`2<System.Boolean,app.NETWORK_ERROR_CODE>)"] = {
+                params = { GUID, M.ptype("app.FieldDef.STAGE", "enum"), ACTION }, fn = function(_, id, stage, cb)
+                    record("inviteLinkPartySync", id, stage, cb)
+                    if g.refuse.invite == "error" then error("refused") end
+                    if g.refuse.invite == "ignore" then return end
+                    for _, m in ipairs(g.members) do m.sync = true end
+                end },
         } },
         ["app.Net_Party.PARTY_SYNC_OPTION"] = { fields = { LEAVE_StoryEvent = 1 } },
         ["app.MissionController"] = { methods = {
-            setClearObjective = { fn = function() end, params = { M.ptype("app.MissionIDList.ID", "enum"),
+            setClearObjective = { fn = function(c, mission, objective, b)
+                if type(c) == "table" and c.steps then c.steps[#c.steps + 1] = { mission, objective, b } end
+            end, params = { M.ptype("app.MissionIDList.ID", "enum"),
                 M.ptype("System.Int32", "prim"), M.ptype("System.Boolean", "prim") } },
-            setMissionClear = { fn = function() end },
+            setMissionClear = { fn = function(c) if type(c) == "table" and c.steps then c.steps[#c.steps + 1] = { "clear" } end end },
+            ["get_ParentMissionID()"] = function(c) return c.mission end,
         } },
     }
     for _, name in ipairs(opts.remove_types or {}) do g.types[name] = nil end
